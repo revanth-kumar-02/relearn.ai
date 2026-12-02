@@ -27,7 +27,16 @@ import { sanitizeInput } from '../../utils/sanitize';
 import { useAuth } from '../../contexts/AuthContext';
 import { addActivity } from '../../services/api/dataService';
 import { triggerHaptic } from '../../utils/haptics';
-import { executeCode } from '../../services/compiler/codeExecutionService';
+import { executeCode, installPythonPackages } from '../../services/compiler/codeExecutionService';
+import { ViewportToolbar } from './ViewportToolbar';
+import {
+  VIEWPORT_PRESETS,
+  getOrientedDimensions,
+  type ViewportCategory,
+  type ViewportOrientation,
+  type ViewportZoom,
+  type ViewportDiagnostics,
+} from './viewportPresets';
 
 export type PlaygroundLanguage = 'javascript' | 'html' | 'python' | 'sql' | 'rust' | 'cpp';
 
@@ -73,7 +82,14 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const [executionTime, setExecutionTime] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [sqlResult, setSqlResult] = useState<any[] | null>(null);
+  const [chartImages, setChartImages] = useState<string[]>([]);
   const [isRunning, setIsRunning] = useState(false);
+
+  // Python dependency management state (tracked from real Pyodide loadedPackages)
+  const [pyPkgInput, setPyPkgInput] = useState<string>('');
+  const [installedPyPackages, setInstalledPyPackages] = useState<string[]>([]);
+  const [isInstallingPyPkg, setIsInstallingPyPkg] = useState<boolean>(false);
+  const [pyInstallStatus, setPyInstallStatus] = useState<string | null>(null);
 
   // AI Assistant states
   const [showAiMenu, setShowAiMenu] = useState(false);
@@ -83,8 +99,83 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 
   const [htmlSrcDoc, setHtmlSrcDoc] = useState<string>('');
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
+  const previewStageRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isHtmlPreviewFullscreen = isFullscreen && language === 'html' && activeTab === 'preview';
+
+  // Responsive Viewport Testing state (scoped to HTML preview)
+  const [vpCategory, setVpCategory] = useState<ViewportCategory>('responsive');
+  const [vpPresetId, setVpPresetId] = useState<string>('mobile-std');
+  const [vpWidth, setVpWidth] = useState<number>(375);
+  const [vpHeight, setVpHeight] = useState<number>(812);
+  const [vpOrientation, setVpOrientation] = useState<ViewportOrientation>('portrait');
+  const [vpZoom, setVpZoom] = useState<ViewportZoom>('fit');
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 800, height: 500 });
+  const [vpDiagnostics, setVpDiagnostics] = useState<ViewportDiagnostics | null>(null);
+
+  // Track available preview stage dimensions for 'fit' zoom calculation
+  useEffect(() => {
+    const el = previewStageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) {
+        setStageSize({ width: rect.width, height: rect.height });
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [language, activeTab, isFullscreen]);
+
+  const effectiveScale = React.useMemo(() => {
+    if (vpCategory === 'responsive') return 1;
+    if (vpZoom !== 'fit') return vpZoom;
+    const pad = isHtmlPreviewFullscreen ? 32 : 24;
+    const availW = Math.max(200, stageSize.width - pad);
+    const availH = Math.max(200, stageSize.height - pad);
+    return Math.min(1, availW / vpWidth, availH / vpHeight);
+  }, [vpCategory, vpZoom, stageSize, vpWidth, vpHeight, isHtmlPreviewFullscreen]);
+
+  const handleSelectCategory = (cat: ViewportCategory) => {
+    setVpCategory(cat);
+    if (cat === 'responsive' || cat === 'custom') return;
+    const first = VIEWPORT_PRESETS.find((p) => p.category === cat);
+    if (first) {
+      setVpPresetId(first.id);
+      setVpWidth(first.width);
+      setVpHeight(first.height);
+      setVpOrientation(first.width <= first.height ? 'portrait' : 'landscape');
+    }
+  };
+
+  const handleSelectPreset = (id: string) => {
+    const preset = VIEWPORT_PRESETS.find((p) => p.id === id);
+    if (!preset) return;
+    setVpPresetId(preset.id);
+    setVpWidth(preset.width);
+    setVpHeight(preset.height);
+    setVpOrientation(preset.width <= preset.height ? 'portrait' : 'landscape');
+  };
+
+  const handleCustomSizeChange = (w: number, h: number) => {
+    setVpCategory('custom');
+    setVpWidth(w);
+    setVpHeight(h);
+    setVpOrientation(w <= h ? 'portrait' : 'landscape');
+  };
+
+  const handleToggleOrientation = () => {
+    const next: ViewportOrientation = vpOrientation === 'portrait' ? 'landscape' : 'portrait';
+    const oriented = getOrientedDimensions(vpWidth, vpHeight, next);
+    setVpOrientation(next);
+    setVpWidth(oriented.width);
+    setVpHeight(oriented.height);
+  };
+
+  const handleResetViewport = () => {
+    setVpCategory('responsive');
+    setVpZoom('fit');
+  };
 
   // Exit fullscreen mode with Escape key
   useEffect(() => {
@@ -155,12 +246,68 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     }
   };
 
+  const handleInstallPackages = async (rawList?: string) => {
+    const raw = (rawList ?? pyPkgInput).trim();
+    if (!raw || isInstallingPyPkg) return;
+    const pkgs = raw
+      .replace(/^!?\s*pip3?\s+install\s+/i, '')
+      .split(/[\s,]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (pkgs.length === 0) return;
+
+    setActiveTab('console');
+    setIsInstallingPyPkg(true);
+    setPyInstallStatus(`Installing ${pkgs.join(', ')}...`);
+    setLogs(prev => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        type: 'info',
+        message: `[Pyodide] Installing packages: ${pkgs.join(', ')}`,
+        timestamp: new Date().toLocaleTimeString(),
+      },
+    ]);
+
+    const res = await installPythonPackages(pkgs, (progressMsg) => {
+      setPyInstallStatus(progressMsg);
+    });
+
+    if (res.loadedPackages.length > 0) {
+      setInstalledPyPackages(res.loadedPackages);
+    }
+
+    const newLogs: ConsoleLog[] = [];
+    if (res.installed.length > 0) {
+      newLogs.push({
+        id: crypto.randomUUID(),
+        type: 'log',
+        message: `[Pyodide] Ready: ${res.installed.join(', ')}`,
+        timestamp: new Date().toLocaleTimeString(),
+      });
+    }
+    for (const fail of res.failed) {
+      newLogs.push({
+        id: crypto.randomUUID(),
+        type: 'error',
+        message: `[Pyodide] Failed to install "${fail.name}": ${fail.error}`,
+        timestamp: new Date().toLocaleTimeString(),
+      });
+    }
+    setLogs(prev => [...prev, ...newLogs]);
+    setPyInstallStatus(null);
+    setIsInstallingPyPkg(false);
+    if (!rawList) setPyPkgInput('');
+  };
+
   const runCode = async () => {
+    if (isRunning) return;
     triggerHaptic('medium');
     setIsRunning(true);
     const startTime = performance.now();
     setLogs([]);
     setSqlResult(null);
+    setChartImages([]);
 
     if (!code.trim()) {
       setLogs([{
@@ -197,6 +344,50 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
           window.onerror = function(msg, url, line) {
             window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: msg + ' (Line: ' + line + ')' }, '*');
           };
+          (function() {
+            var rafId = null;
+            function reportMetrics() {
+              if (rafId) cancelAnimationFrame(rafId);
+              rafId = requestAnimationFrame(function() {
+                var vw = window.innerWidth;
+                var vh = window.innerHeight;
+                var doc = document.documentElement;
+                var sw = doc ? doc.scrollWidth : vw;
+                var sh = doc ? doc.scrollHeight : vh;
+                var hasOverflow = sw > vw + 1;
+                var overflowing = [];
+                if (hasOverflow && document.body) {
+                  var nodes = document.body.querySelectorAll('*');
+                  var limit = Math.min(nodes.length, 1500);
+                  for (var i = 0; i < limit && overflowing.length < 5; i++) {
+                    var el = nodes[i];
+                    var r = el.getBoundingClientRect();
+                    if (r.width > 0 && r.right > vw + 1) {
+                      var tag = el.tagName.toLowerCase();
+                      var cls = typeof el.className === 'string' && el.className.trim()
+                        ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.')
+                        : '';
+                      overflowing.push(tag + (el.id ? '#' + el.id : cls));
+                    }
+                  }
+                }
+                window.parent.postMessage({
+                  type: 'VIEWPORT_METRICS',
+                  viewportWidth: vw,
+                  viewportHeight: vh,
+                  scrollWidth: sw,
+                  scrollHeight: sh,
+                  hasOverflow: hasOverflow,
+                  overflowingSelectors: overflowing
+                }, '*');
+              });
+            }
+            window.addEventListener('load', reportMetrics);
+            window.addEventListener('resize', reportMetrics);
+            if (typeof ResizeObserver !== 'undefined' && document.documentElement) {
+              new ResizeObserver(reportMetrics).observe(document.documentElement);
+            }
+          })();
         </script>
       `;
       setHtmlSrcDoc(`${cspMeta}${consoleBridge}${code}`);
@@ -345,6 +536,13 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
           code,
         });
 
+        if (result.images && result.images.length > 0) {
+          setChartImages(result.images);
+        }
+        if (result.loadedPackages && result.loadedPackages.length > 0) {
+          setInstalledPyPackages(result.loadedPackages);
+        }
+
         if (result.stdout) {
           const lines = result.stdout.split('\n');
           for (const l of lines) {
@@ -396,7 +594,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     }
   };
 
-  // Iframe console message listener
+  // Iframe console & viewport diagnostics listener
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
       if (e.data && e.data.type === 'CONSOLE_LOG') {
@@ -409,6 +607,15 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
             timestamp: new Date().toLocaleTimeString(),
           },
         ]);
+      } else if (e.data && e.data.type === 'VIEWPORT_METRICS') {
+        setVpDiagnostics({
+          viewportWidth: Number(e.data.viewportWidth) || 0,
+          viewportHeight: Number(e.data.viewportHeight) || 0,
+          scrollWidth: Number(e.data.scrollWidth) || 0,
+          scrollHeight: Number(e.data.scrollHeight) || 0,
+          hasOverflow: Boolean(e.data.hasOverflow),
+          overflowingSelectors: Array.isArray(e.data.overflowingSelectors) ? e.data.overflowingSelectors : [],
+        });
       }
     };
     window.addEventListener('message', handleMessage);
@@ -667,6 +874,65 @@ ${code.slice(0, 4000)}
             <span>{lineCount}L • {code.length}C</span>
           </div>
 
+          {/* Python Dependency Bar (separated from Python source code) */}
+          {language === 'python' && (
+            <div className="px-2.5 py-1.5 bg-stone-950/90 border-b border-stone-800/60 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono flex-shrink-0">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-stone-400 font-semibold mr-0.5">Packages:</span>
+                {(['numpy', 'pandas', 'matplotlib', 'seaborn', 'sympy', 'scikit-learn'] as const).map((pkg) => {
+                  const isInstalled = installedPyPackages.some(
+                    (p) => p.toLowerCase() === pkg || (pkg === 'scikit-learn' && p.toLowerCase() === 'scikit_learn')
+                  );
+                  return (
+                    <button
+                      key={pkg}
+                      type="button"
+                      disabled={isInstallingPyPkg || isInstalled}
+                      onClick={() => handleInstallPackages(pkg)}
+                      title={isInstalled ? `${pkg} is installed in Pyodide` : `Install ${pkg} via Pyodide/micropip`}
+                      className={`px-1.5 py-0.5 rounded border transition-colors ${
+                        isInstalled
+                          ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300 cursor-default'
+                          : 'bg-stone-900 border-stone-800 text-stone-300 hover:border-primary hover:text-white disabled:opacity-50'
+                      }`}
+                    >
+                      {isInstalled ? `✓ ${pkg}` : `+ ${pkg}`}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  value={pyPkgInput}
+                  onChange={(e) => setPyPkgInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleInstallPackages();
+                    }
+                  }}
+                  placeholder="pkg1 pkg2..."
+                  aria-label="Python packages to install"
+                  className="w-28 bg-stone-900 border border-stone-800 text-stone-200 rounded px-1.5 py-0.5 text-[10px] outline-none focus:border-primary"
+                />
+                <button
+                  type="button"
+                  disabled={isInstallingPyPkg || !pyPkgInput.trim()}
+                  onClick={() => handleInstallPackages()}
+                  className="px-2 py-0.5 rounded bg-primary hover:bg-primary/90 text-white font-semibold disabled:opacity-40"
+                >
+                  {isInstallingPyPkg ? 'Installing...' : 'Install'}
+                </button>
+              </div>
+
+              {pyInstallStatus && (
+                <div className="w-full text-[10px] text-amber-300 truncate">{pyInstallStatus}</div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-1 min-h-0 overflow-y-auto font-mono text-xs sm:text-sm items-start">
             {/* Line numbers */}
             <div className="py-3 px-2 bg-stone-950/40 select-none text-stone-600 text-right font-mono text-xs w-10 flex-shrink-0 border-r border-stone-800/40 min-h-full">
@@ -744,11 +1010,12 @@ ${code.slice(0, 4000)}
                   {executionTime}ms
                 </span>
               )}
-              {logs.length > 0 && (
+              {(logs.length > 0 || chartImages.length > 0) && (
                 <button
                   onClick={() => {
                     setLogs([]);
                     setSqlResult(null);
+                    setChartImages([]);
                   }}
                   className="p-1 text-stone-500 hover:text-stone-300"
                   title="Clear Console"
@@ -771,26 +1038,73 @@ ${code.slice(0, 4000)}
           </div>
           )}
 
+          {/* Responsive Viewport Testing Toolbar (works in both Split & Full-Screen Preview) */}
+          {language === 'html' && activeTab === 'preview' && (
+            <ViewportToolbar
+              category={vpCategory}
+              presetId={vpPresetId}
+              width={vpWidth}
+              height={vpHeight}
+              orientation={vpOrientation}
+              zoom={vpZoom}
+              effectiveScale={effectiveScale}
+              diagnostics={vpDiagnostics}
+              onSelectCategory={handleSelectCategory}
+              onSelectPreset={handleSelectPreset}
+              onCustomSizeChange={handleCustomSizeChange}
+              onToggleOrientation={handleToggleOrientation}
+              onZoomChange={setVpZoom}
+              onReset={handleResetViewport}
+            />
+          )}
+
           {/* Active Tab View */}
           <div
+            ref={previewStageRef}
             className={`flex-1 min-h-0 font-mono text-xs leading-relaxed ${
               activeTab === 'preview' && language === 'html'
-                ? isHtmlPreviewFullscreen
-                  ? 'p-0 overflow-hidden'
-                  : 'p-2 overflow-hidden'
+                ? vpCategory === 'responsive'
+                  ? isHtmlPreviewFullscreen
+                    ? 'p-0 overflow-hidden'
+                    : 'p-2 overflow-hidden'
+                  : 'p-3 overflow-auto bg-stone-900/80 flex items-start justify-center'
                 : 'overflow-auto p-3'
             }`}
           >
             {activeTab === 'preview' && language === 'html' ? (
-              <iframe
-                ref={previewFrameRef}
-                title="Preview"
-                sandbox="allow-scripts"
-                srcDoc={htmlSrcDoc}
-                className={`w-full h-full border-0 bg-white ${
-                  isHtmlPreviewFullscreen ? 'rounded-none' : 'rounded-lg shadow-inner'
-                }`}
-              />
+              vpCategory === 'responsive' ? (
+                <iframe
+                  ref={previewFrameRef}
+                  title="Preview"
+                  sandbox="allow-scripts"
+                  srcDoc={htmlSrcDoc}
+                  className={`w-full h-full border-0 bg-white ${
+                    isHtmlPreviewFullscreen ? 'rounded-none' : 'rounded-lg shadow-inner'
+                  }`}
+                />
+              ) : (
+                <div
+                  className="flex-shrink-0 border border-stone-700/80 shadow-2xl bg-white overflow-hidden"
+                  style={{
+                    width: `${Math.round(vpWidth * effectiveScale)}px`,
+                    height: `${Math.round(vpHeight * effectiveScale)}px`,
+                  }}
+                >
+                  <iframe
+                    ref={previewFrameRef}
+                    title="Preview"
+                    sandbox="allow-scripts"
+                    srcDoc={htmlSrcDoc}
+                    className="border-0 bg-white block"
+                    style={{
+                      width: `${vpWidth}px`,
+                      height: `${vpHeight}px`,
+                      transform: `scale(${effectiveScale})`,
+                      transformOrigin: 'top left',
+                    }}
+                  />
+                </div>
+              )
             ) : (
               <div className="space-y-1.5">
                 {/* SQL Table */}
@@ -820,8 +1134,19 @@ ${code.slice(0, 4000)}
                   </div>
                 )}
 
+                {/* Rendered Matplotlib / Seaborn Charts */}
+                {chartImages.length > 0 && (
+                  <div className="mb-3 space-y-2">
+                    {chartImages.map((src, idx) => (
+                      <div key={idx} className="rounded-lg border border-stone-800 bg-white p-2 overflow-hidden">
+                        <img src={src} alt={`Python Chart ${idx + 1}`} className="max-w-full h-auto mx-auto block" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {/* Empty State */}
-                {logs.length === 0 && !sqlResult && (
+                {logs.length === 0 && !sqlResult && chartImages.length === 0 && (
                   <div className="flex flex-col items-center justify-center h-48 text-stone-600 space-y-1">
                     <Terminal size={24} className="opacity-30" />
                     <span className="text-[11px]">Ready. Run code to view output.</span>

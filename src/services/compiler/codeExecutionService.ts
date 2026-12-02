@@ -36,7 +36,15 @@ export interface ExecutionResult {
   runtimeVersion?: string;
   runner: 'piston' | 'onecompiler' | 'codapi' | 'judge0' | 'local-worker' | 'offline';
   rows?: Record<string, unknown>[];
+  images?: string[];
+  loadedPackages?: string[];
   errorDetails?: string;
+}
+
+export interface PackageInstallResult {
+  installed: string[];
+  failed: Array<{ name: string; error: string }>;
+  loadedPackages: string[];
 }
 
 const DEFAULT_RUNNER_URL =
@@ -134,8 +142,8 @@ export async function executeCode(request: ExecutionRequest): Promise<ExecutionR
       return executeInWorker(
         'python',
         () => new Worker(new URL('../../workers/pythonSandbox.worker.ts', import.meta.url), { type: 'module' }),
-        { code: files[0]?.content || '', stdin: request.stdin || '' },
-        request.runTimeoutMs || 15000,
+        { type: 'run', code: files[0]?.content || '', stdin: request.stdin || '' },
+        request.runTimeoutMs || 20000,
         startTime,
         true
       );
@@ -289,11 +297,20 @@ function executeInWorker(
       });
     }, timeoutMs);
 
-    worker.onmessage = (event: MessageEvent<{ stdout?: string; stderr?: string; exitCode?: number; rows?: Record<string, unknown>[] }>) => {
+    worker.onmessage = (
+      event: MessageEvent<{
+        stdout?: string;
+        stderr?: string;
+        exitCode?: number;
+        rows?: Record<string, unknown>[];
+        images?: string[];
+        loadedPackages?: string[];
+      }>
+    ) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      const { stdout = '', stderr = '', exitCode = 0, rows } = event.data || {};
+      const { stdout = '', stderr = '', exitCode = 0, rows, images, loadedPackages } = event.data || {};
       cleanup(false);
       resolve({
         success: exitCode === 0 && !stderr,
@@ -303,6 +320,8 @@ function executeInWorker(
         executionTimeMs: Number((performance.now() - startTime).toFixed(1)),
         runner: 'local-worker',
         rows,
+        images,
+        loadedPackages,
       });
     };
 
@@ -322,5 +341,92 @@ function executeInWorker(
     };
 
     worker.postMessage(payload);
+  });
+}
+
+/**
+ * Installs Python packages inside the cached Pyodide Web Worker via loadPackage / micropip.
+ */
+export function installPythonPackages(
+  packages: string[],
+  onProgress?: (message: string) => void,
+  timeoutMs = 60000
+): Promise<PackageInstallResult> {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') {
+    return Promise.resolve({
+      installed: [],
+      failed: [{ name: 'worker', error: 'Web Workers are unavailable in this environment.' }],
+      loadedPackages: [],
+    });
+  }
+
+  return new Promise((resolve) => {
+    let worker = cachedWorkers.get('python');
+    if (!worker) {
+      worker = new Worker(new URL('../../workers/pythonSandbox.worker.ts', import.meta.url), { type: 'module' });
+      cachedWorkers.set('python', worker);
+    }
+
+    let settled = false;
+    const cleanup = (terminate: boolean) => {
+      worker!.onmessage = null;
+      worker!.onerror = null;
+      if (terminate) {
+        worker!.terminate();
+        cachedWorkers.delete('python');
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup(true);
+      resolve({
+        installed: [],
+        failed: [{ name: 'timeout', error: `Package installation exceeded ${timeoutMs / 1000}s timeout.` }],
+        loadedPackages: [],
+      });
+    }, timeoutMs);
+
+    worker.onmessage = (
+      event: MessageEvent<{
+        type?: string;
+        message?: string;
+        installed?: string[];
+        failed?: Array<{ name: string; error: string }>;
+        loadedPackages?: string[];
+      }>
+    ) => {
+      const data = event.data || {};
+      if (data.type === 'install_progress' && data.message) {
+        onProgress?.(data.message);
+        return;
+      }
+      if (data.type === 'install_result') {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup(false);
+        resolve({
+          installed: Array.isArray(data.installed) ? data.installed : [],
+          failed: Array.isArray(data.failed) ? data.failed : [],
+          loadedPackages: Array.isArray(data.loadedPackages) ? data.loadedPackages : [],
+        });
+      }
+    };
+
+    worker.onerror = (err: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup(true);
+      resolve({
+        installed: [],
+        failed: [{ name: 'worker', error: err.message || 'Package installation worker failed.' }],
+        loadedPackages: [],
+      });
+    };
+
+    worker.postMessage({ type: 'install', packages });
   });
 }
