@@ -34,13 +34,16 @@ export interface ExecutionResult {
   exitCode: number;
   executionTimeMs: number;
   runtimeVersion?: string;
-  runner: 'piston' | 'judge0' | 'local-worker' | 'offline';
+  runner: 'piston' | 'onecompiler' | 'codapi' | 'judge0' | 'local-worker' | 'offline';
+  rows?: Record<string, unknown>[];
   errorDetails?: string;
 }
 
 const DEFAULT_RUNNER_URL =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_PISTON_URL) ||
-  '/api/piston';
+  '';
+
+const PROXY_RUNNER_URL = '/api/code-runner';
 
 /**
  * Normalizes user-facing language labels to standard execution engine identifiers.
@@ -114,12 +117,45 @@ export async function executeCode(request: ExecutionRequest): Promise<ExecutionR
     };
   }
 
-  // Fast-path for JavaScript in browser (Safe Worker-based execution)
-  if (language === 'javascript' && typeof window !== 'undefined') {
-    return executeBrowserJavaScript(files[0]?.content || '', startTime);
+  // Fast-path: Isolated browser Web Workers (zero server cost, no credit card required)
+  if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
+    if (language === 'javascript') {
+      return executeInWorker(
+        'js',
+        () => new Worker(new URL('../../workers/jsSandbox.worker.ts', import.meta.url), { type: 'module' }),
+        { code: files[0]?.content || '' },
+        request.runTimeoutMs || 5000,
+        startTime,
+        false
+      );
+    }
+
+    if (language === 'python') {
+      return executeInWorker(
+        'python',
+        () => new Worker(new URL('../../workers/pythonSandbox.worker.ts', import.meta.url), { type: 'module' }),
+        { code: files[0]?.content || '', stdin: request.stdin || '' },
+        request.runTimeoutMs || 15000,
+        startTime,
+        true
+      );
+    }
+
+    if (language === 'sqlite3' || language === 'sql') {
+      return executeInWorker(
+        'sql',
+        () => new Worker(new URL('../../workers/sqlSandbox.worker.ts', import.meta.url), { type: 'module' }),
+        { code: files[0]?.content || '' },
+        request.runTimeoutMs || 10000,
+        startTime,
+        true
+      );
+    }
   }
 
-  // Remote execution via Piston runner
+  // Remote execution via configured Piston URL or Netlify code-runner proxy
+  const endpoint = DEFAULT_RUNNER_URL ? `${DEFAULT_RUNNER_URL}/execute` : PROXY_RUNNER_URL;
+
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), (request.runTimeoutMs || 10000) + 5000);
@@ -134,7 +170,7 @@ export async function executeCode(request: ExecutionRequest): Promise<ExecutionR
       run_timeout: request.runTimeoutMs || 5000,
     };
 
-    const response = await fetch(`${DEFAULT_RUNNER_URL}/execute`, {
+    const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -147,13 +183,27 @@ export async function executeCode(request: ExecutionRequest): Promise<ExecutionR
 
     if (response.ok) {
       const data = await response.json();
+      const duration = Number((performance.now() - startTime).toFixed(1));
+
+      // Normalized proxy response format
+      if (typeof data.exitCode === 'number' && typeof data.stdout === 'string') {
+        return {
+          success: Boolean(data.success),
+          stdout: data.stdout,
+          stderr: data.stderr || '',
+          exitCode: data.exitCode,
+          executionTimeMs: data.executionTimeMs || duration,
+          runtimeVersion: data.runtimeVersion || data.language,
+          runner: data.runner || 'onecompiler',
+        };
+      }
+
+      // Raw Piston response format
       const run = data.run || {};
       const compile = data.compile || {};
-
       const stdout = run.stdout || compile.stdout || '';
       const stderr = [compile.stderr, run.stderr].filter(Boolean).join('\n');
       const exitCode = typeof run.code === 'number' ? run.code : typeof compile.code === 'number' ? compile.code : 0;
-      const duration = Number((performance.now() - startTime).toFixed(1));
 
       return {
         success: exitCode === 0 && !stderr,
@@ -192,71 +242,85 @@ export async function executeCode(request: ExecutionRequest): Promise<ExecutionR
   };
 }
 
+const cachedWorkers = new Map<string, Worker>();
+
 /**
- * Sandboxed browser execution for JavaScript snippets.
+ * Executes code inside an isolated Web Worker with a hard timeout kill switch.
+ * Cached workers (e.g. Pyodide / SQLite-WASM) are terminated and evicted on timeout.
  */
-function executeBrowserJavaScript(code: string, startTime: number): Promise<ExecutionResult> {
+function executeInWorker(
+  key: string,
+  createWorker: () => Worker,
+  payload: Record<string, unknown>,
+  timeoutMs: number,
+  startTime: number,
+  reuseWorker: boolean
+): Promise<ExecutionResult> {
   return new Promise((resolve) => {
-    const logs: string[] = [];
-    const errors: string[] = [];
-
-    const originalLog = console.log;
-    const originalError = console.error;
-    const originalWarn = console.warn;
-
-    console.log = (...args: any[]) => {
-      logs.push(args.map(formatArg).join(' '));
-    };
-    console.error = (...args: any[]) => {
-      errors.push(args.map(formatArg).join(' '));
-    };
-    console.warn = (...args: any[]) => {
-      logs.push('[WARN] ' + args.map(formatArg).join(' '));
-    };
-
-    try {
-      const runner = new Function(code);
-      const returnVal = runner();
-      if (returnVal !== undefined) {
-        logs.push(`↳ Return: ${typeof returnVal === 'object' ? JSON.stringify(returnVal, null, 2) : returnVal}`);
+    let worker = reuseWorker ? cachedWorkers.get(key) : undefined;
+    if (!worker) {
+      worker = createWorker();
+      if (reuseWorker) {
+        cachedWorkers.set(key, worker);
       }
+    }
 
-      const duration = Number((performance.now() - startTime).toFixed(1));
-      resolve({
-        success: errors.length === 0,
-        stdout: logs.join('\n'),
-        stderr: errors.join('\n'),
-        exitCode: errors.length > 0 ? 1 : 0,
-        executionTimeMs: duration,
-        runner: 'local-worker',
-      });
-    } catch (err: any) {
-      const duration = Number((performance.now() - startTime).toFixed(1));
+    let settled = false;
+    const cleanup = (terminate: boolean) => {
+      worker!.onmessage = null;
+      worker!.onerror = null;
+      if (terminate || !reuseWorker) {
+        worker!.terminate();
+        cachedWorkers.delete(key);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup(true);
       resolve({
         success: false,
-        stdout: logs.join('\n'),
-        stderr: `RuntimeError: ${err?.message || err}`,
-        exitCode: 1,
-        executionTimeMs: duration,
+        stdout: '',
+        stderr: `Execution Timeout: Program exceeded ${timeoutMs}ms limit and was terminated.`,
+        exitCode: 124,
+        executionTimeMs: Number((performance.now() - startTime).toFixed(1)),
         runner: 'local-worker',
       });
-    } finally {
-      console.log = originalLog;
-      console.error = originalError;
-      console.warn = originalWarn;
-    }
-  });
-}
+    }, timeoutMs);
 
-function formatArg(arg: any): string {
-  if (arg === null) return 'null';
-  if (arg === undefined) return 'undefined';
-  if (typeof arg === 'object') {
-    try {
-      return JSON.stringify(arg, null, 2);
-    } catch {
-      return String(arg);
-    }
-  }
-  return String(arg);
+    worker.onmessage = (event: MessageEvent<{ stdout?: string; stderr?: string; exitCode?: number; rows?: Record<string, unknown>[] }>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const { stdout = '', stderr = '', exitCode = 0, rows } = event.data || {};
+      cleanup(false);
+      resolve({
+        success: exitCode === 0 && !stderr,
+        stdout,
+        stderr,
+        exitCode,
+        executionTimeMs: Number((performance.now() - startTime).toFixed(1)),
+        runner: 'local-worker',
+        rows,
+      });
+    };
+
+    worker.onerror = (err: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup(true);
+      resolve({
+        success: false,
+        stdout: '',
+        stderr: `WorkerError: ${err.message || 'Sandbox execution failed.'}`,
+        exitCode: 1,
+        executionTimeMs: Number((performance.now() - startTime).toFixed(1)),
+        runner: 'local-worker',
+      });
+    };
+
+    worker.postMessage(payload);
+  });
 }

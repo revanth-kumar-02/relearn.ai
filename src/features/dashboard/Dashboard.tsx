@@ -12,6 +12,7 @@ import { getWarmUpQuestions } from '../../services/api/mistakeMuseumService';
 import { discoverMentors } from '../../services/api/dataService';
 import { User } from '../../types/index';
 import { ThemeToggle } from '../../components/common/ThemeToggle';
+import { createFallbackSVG } from '../../utils/createFallbackImage';
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
@@ -300,11 +301,11 @@ const PlanCard = React.memo(({ plan, index, navigate }: any) => (
         <div className="flex items-start gap-5 mb-5">
             <div className="w-20 h-20 rounded-[1.25rem] overflow-hidden bg-stone-100 dark:bg-stone-800 shadow-inner">
                 <img
-                    src={plan.coverImage || `https://pollinations.ai/p/${encodeURIComponent(plan.title + ' abstract neural art')}?width=400&height=400&nologo=true`}
+                    src={plan.coverImage || createFallbackSVG(plan.title, plan.subject)}
                     alt=""
                     className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                     referrerPolicy="no-referrer"
-                    onError={(e) => { (e.target as HTMLImageElement).src = `https://picsum.photos/seed/${plan.id}/400/400`; }}
+                    onError={(e) => { (e.target as HTMLImageElement).src = createFallbackSVG(plan.title, plan.subject); }}
                 />
             </div>
             <div className="flex-1 min-w-0">

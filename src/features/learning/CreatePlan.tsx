@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { generateLearningPlan } from '../../services/ai/planGeneratorService';
 import { generatePlanCoverImage } from '../../services/ai/imageService';
+import { createFallbackSVG } from '../../utils/createFallbackImage';
 import { useData } from '../../contexts/DataContext';
 import { searchUsers } from '../../services/api/dataService';
 import { useAuth } from '../../contexts/AuthContext';
@@ -138,9 +139,8 @@ const CreatePlan: React.FC = () => {
                 return;
             }
 
-            const immediateCover = `https://pollinations.ai/p/${encodeURIComponent(planTitle + ' abstract digital art')}?width=1280&height=720&nologo=true`;
-
             const resolvedSubject = parsedData.subject || prompt.trim() || "General Study";
+            const immediateCover = createFallbackSVG(planTitle, resolvedSubject);
 
             const newPlan: Plan = {
                 id: planId,
@@ -192,7 +192,17 @@ const CreatePlan: React.FC = () => {
             triggerHaptic('success'); // U3: Tactile feedback
 
             // Background high-quality image generation (also abortable)
-            generatePlanCoverImage(planTitle, abortControllerRef.current.signal).then(imageUrl => {
+            generatePlanCoverImage(
+                {
+                    planId,
+                    title: planTitle,
+                    subject: resolvedSubject,
+                    description: parsedData.description,
+                    difficulty,
+                    topics: newTasks.slice(0, 6).map(t => t.subtitle || t.title),
+                },
+                abortControllerRef.current.signal
+            ).then(imageUrl => {
                 if (imageUrl) updatePlan(planId, { coverImage: imageUrl });
             }).catch(err => {
                 if (err.message !== "AbortError") {

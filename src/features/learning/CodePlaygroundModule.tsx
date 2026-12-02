@@ -20,6 +20,8 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { generateAI } from '../../services/ai/pipeline';
 import { sanitizeInput } from '../../utils/sanitize';
 import { useAuth } from '../../contexts/AuthContext';
@@ -79,8 +81,23 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const [aiResponse, setAiResponse] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
+  const [htmlSrcDoc, setHtmlSrcDoc] = useState<string>('');
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const isHtmlPreviewFullscreen = isFullscreen && language === 'html' && activeTab === 'preview';
+
+  // Exit fullscreen mode with Escape key
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isFullscreen]);
 
   useEffect(() => {
     if (initialCode) {
@@ -156,136 +173,88 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       return;
     }
 
-    // HTML Rendering in client iframe
+    // HTML Rendering in sandboxed client iframe (opaque origin + strict CSP)
     if (language === 'html') {
       setActiveTab('preview');
-      if (previewFrameRef.current) {
-        const doc = previewFrameRef.current.contentDocument || previewFrameRef.current.contentWindow?.document;
-        if (doc) {
-          doc.open();
-          const consoleBridge = `
-            <script>
-              const _log = console.log;
-              const _error = console.error;
-              const _warn = console.warn;
-              console.log = function(...args) {
-                window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'log', message: args.join(' ') }, '*');
-                _log.apply(console, args);
-              };
-              console.error = function(...args) {
-                window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: args.join(' ') }, '*');
-                _error.apply(console, args);
-              };
-              console.warn = function(...args) {
-                window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'warn', message: args.join(' ') }, '*');
-                _warn.apply(console, args);
-              };
-              window.onerror = function(msg, url, line) {
-                window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: msg + ' (Line: ' + line + ')' }, '*');
-              };
-            </script>
-          `;
-          doc.write(consoleBridge + code);
-          doc.close();
-        }
-      }
+      const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https:; font-src https: data:; script-src 'unsafe-inline'; img-src https: data: blob:; connect-src 'none';">`;
+      const consoleBridge = `
+        <script>
+          const _log = console.log;
+          const _error = console.error;
+          const _warn = console.warn;
+          console.log = function(...args) {
+            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'log', message: args.join(' ') }, '*');
+            _log.apply(console, args);
+          };
+          console.error = function(...args) {
+            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: args.join(' ') }, '*');
+            _error.apply(console, args);
+          };
+          console.warn = function(...args) {
+            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'warn', message: args.join(' ') }, '*');
+            _warn.apply(console, args);
+          };
+          window.onerror = function(msg, url, line) {
+            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: msg + ' (Line: ' + line + ')' }, '*');
+          };
+        </script>
+      `;
+      setHtmlSrcDoc(`${cspMeta}${consoleBridge}${code}`);
       setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       setIsRunning(false);
       return;
     }
 
-    // JavaScript client-side execution
+    // JavaScript isolated Web Worker execution (no DOM/localStorage/network, 5s timeout)
     if (language === 'javascript') {
       setActiveTab('console');
       const newLogs: ConsoleLog[] = [];
-      const originalLog = console.log;
-      const originalWarn = console.warn;
-      const originalError = console.error;
-      const originalInfo = console.info;
-
-      const formatArgs = (args: any[]) =>
-        args
-          .map(arg => {
-            if (arg === null) return 'null';
-            if (arg === undefined) return 'undefined';
-            if (typeof arg === 'object') {
-              try {
-                return JSON.stringify(arg, null, 2);
-              } catch {
-                return String(arg);
-              }
-            }
-            return String(arg);
-          })
-          .join(' ');
-
-      console.log = (...args) => {
-        newLogs.push({
-          id: crypto.randomUUID(),
-          type: 'log',
-          message: formatArgs(args),
-          timestamp: new Date().toLocaleTimeString(),
-        });
-        originalLog(...args);
-      };
-
-      console.warn = (...args) => {
-        newLogs.push({
-          id: crypto.randomUUID(),
-          type: 'warn',
-          message: formatArgs(args),
-          timestamp: new Date().toLocaleTimeString(),
-        });
-        originalWarn(...args);
-      };
-
-      console.error = (...args) => {
-        newLogs.push({
-          id: crypto.randomUUID(),
-          type: 'error',
-          message: formatArgs(args),
-          timestamp: new Date().toLocaleTimeString(),
-        });
-        originalError(...args);
-      };
-
-      console.info = (...args) => {
-        newLogs.push({
-          id: crypto.randomUUID(),
-          type: 'info',
-          message: formatArgs(args),
-          timestamp: new Date().toLocaleTimeString(),
-        });
-        originalInfo(...args);
-      };
-
       try {
-        const runner = new Function(code);
-        const result = runner();
-        if (result !== undefined) {
+        const result = await executeCode({ language: 'javascript', code });
+        if (result.stdout) {
+          for (const l of result.stdout.split('\n')) {
+            if (l.trim()) {
+              newLogs.push({
+                id: crypto.randomUUID(),
+                type: 'log',
+                message: l,
+                timestamp: new Date().toLocaleTimeString(),
+              });
+            }
+          }
+        }
+        if (result.stderr) {
+          for (const l of result.stderr.split('\n')) {
+            if (l.trim()) {
+              newLogs.push({
+                id: crypto.randomUUID(),
+                type: 'error',
+                message: l,
+                timestamp: new Date().toLocaleTimeString(),
+              });
+            }
+          }
+        }
+        if (newLogs.length === 0) {
           newLogs.push({
             id: crypto.randomUUID(),
             type: 'info',
-            message: `↳ Return: ${typeof result === 'object' ? JSON.stringify(result, null, 2) : result}`,
+            message: 'Program completed with no output.',
             timestamp: new Date().toLocaleTimeString(),
           });
         }
+        setExecutionTime(result.executionTimeMs);
       } catch (err: any) {
         newLogs.push({
           id: crypto.randomUUID(),
           type: 'error',
-          message: `RuntimeError: ${err?.message || err}`,
+          message: `Execution Error: ${err?.message || err}`,
           timestamp: new Date().toLocaleTimeString(),
         });
-      } finally {
-        console.log = originalLog;
-        console.warn = originalWarn;
-        console.error = originalError;
-        console.info = originalInfo;
+        setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       }
 
       setLogs(newLogs);
-      setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       setIsRunning(false);
 
       if (user?.id) {
@@ -301,81 +270,57 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       return;
     }
 
-    // SQL Relational Engine
+    // SQL Relational Engine (SQLite-WASM in Web Worker)
     if (language === 'sql') {
       setActiveTab('console');
       const newLogs: ConsoleLog[] = [
         {
           id: crypto.randomUUID(),
           type: 'info',
-          message: 'Executing SQL query...',
+          message: 'Executing SQL query in SQLite-WASM...',
           timestamp: new Date().toLocaleTimeString(),
         },
       ];
       setLogs(newLogs);
 
       try {
-        const response = await generateAI({
-          task: 'chatbot',
-          prompt: `Analyze and evaluate this SQL query.
-If syntactically valid against typical schemas (students, courses, plans, tasks, users), return a realistic resulting JSON array of rows:
-[{"column1": "val1", "column2": "val2"}]
-If syntax or logic error, return ONLY: ERROR: <concise reason>
-
-SQL Query:
-${code}`,
-          systemPrompt: 'You are an accurate SQL relational evaluator. If valid, return ONLY a JSON array of result rows. If invalid, return ERROR: message.',
-          options: { temperature: 0.1 }
-        });
-
-        const text = (response.text || '').trim();
-        if (text.startsWith('ERROR:')) {
+        const result = await executeCode({ language: 'sql', code });
+        if (result.rows && result.rows.length > 0) {
+          setSqlResult(result.rows);
+          newLogs.push({
+            id: crypto.randomUUID(),
+            type: 'log',
+            message: `Query completed: ${result.rows.length} rows returned.`,
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        } else if (result.stdout) {
+          newLogs.push({
+            id: crypto.randomUUID(),
+            type: 'log',
+            message: result.stdout,
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        }
+        if (result.stderr) {
           newLogs.push({
             id: crypto.randomUUID(),
             type: 'error',
-            message: text,
+            message: result.stderr,
             timestamp: new Date().toLocaleTimeString(),
           });
-        } else {
-          try {
-            const cleanJson = text.replace(/```json\n?|\n?```/g, '').trim();
-            const parsed = JSON.parse(cleanJson);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              setSqlResult(parsed);
-              newLogs.push({
-                id: crypto.randomUUID(),
-                type: 'log',
-                message: `Query completed: ${parsed.length} rows returned.`,
-                timestamp: new Date().toLocaleTimeString(),
-              });
-            } else {
-              newLogs.push({
-                id: crypto.randomUUID(),
-                type: 'log',
-                message: text || 'Query executed (0 rows returned).',
-                timestamp: new Date().toLocaleTimeString(),
-              });
-            }
-          } catch {
-            newLogs.push({
-              id: crypto.randomUUID(),
-              type: 'log',
-              message: text,
-              timestamp: new Date().toLocaleTimeString(),
-            });
-          }
         }
+        setExecutionTime(result.executionTimeMs);
       } catch (err: any) {
         newLogs.push({
           id: crypto.randomUUID(),
-          type: 'warn',
-          message: 'Offline evaluation. Local SQLite / Piston backend will execute queries directly.',
+          type: 'error',
+          message: `SQL Error: ${err?.message || err}`,
           timestamp: new Date().toLocaleTimeString(),
         });
+        setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       }
 
       setLogs([...newLogs]);
-      setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       setIsRunning(false);
       return;
     }
@@ -494,24 +439,27 @@ ${code}`,
     setShowAiMenu(false);
 
     const prompts = {
-      explain: `Explain this code line-by-line and summarize its underlying design patterns and time complexity:`,
-      debug: `Inspect this code for bugs, edge-case vulnerabilities, and syntax traps. Show corrected code and explanations:`,
-      optimize: `Refactor and optimize this code for speed, modern best practices, and clean code principles:`,
-      tests: `Generate 3 comprehensive unit test cases and edge cases with expected inputs and outputs for this code:`,
+      explain: `Explain what this code does in plain English:
+1. **Overview** (1–2 sentences on the goal).
+2. **Step-by-step** (short bullet points per logical block — do NOT use markdown tables or HTML <br> tags).
+3. **Key Takeaway** (time/space complexity or main concept in 1 sentence).`,
+      debug: `Check if this code has any actual syntax errors, runtime bugs, or logic flaws. If the code is already correct, state "No bugs found." first, then optionally list up to 2 brief edge-case notes (e.g. empty input). Do NOT invent problems or use markdown tables.`,
+      optimize: `Suggest 2–3 concrete improvements for readability, edge-case safety, or performance, followed by a clean refactored snippet. Do NOT use markdown tables.`,
+      tests: `Provide 3 practical test cases (normal, edge case, error/empty case) with expected outputs in a clean fenced code block.`,
     };
 
     const prompt = `${prompts[type]}
 Language: ${language}
 
 \`\`\`${language}
-${sanitizeInput(code.slice(0, 4000))}
+${code.slice(0, 4000)}
 \`\`\``;
 
     try {
       const response = await generateAI({
         task: 'chatbot',
         prompt,
-        systemPrompt: 'You are an elite software mentor at Relearn.ai. Give concise, high-signal explanations with minimal fluff.',
+        systemPrompt: 'You are a concise, practical coding mentor. Write clean Markdown using short headings, bullet points, and fenced code blocks. Never output wide Markdown tables or raw HTML tags like <br>.',
         options: { temperature: 0.2 },
       });
 
@@ -526,11 +474,49 @@ ${sanitizeInput(code.slice(0, 4000))}
   const lineCount = code ? code.split('\n').length : 1;
 
   return (
-    <div className={`flex flex-col bg-stone-900 border border-stone-800 rounded-2xl overflow-hidden shadow-xl transition-all ${
-      isFullscreen ? 'fixed inset-2 z-50 rounded-xl' : 'w-full'
+    <div className={`flex flex-col bg-stone-900 border border-stone-800 overflow-hidden shadow-xl transition-all ${
+      isFullscreen ? 'fixed inset-0 z-50 rounded-none border-0' : 'w-full rounded-2xl'
     }`}>
-      {/* Top Header: Language Segmented Control & Execution Actions */}
-      <div className="flex flex-wrap items-center justify-between px-3 sm:px-4 py-2.5 bg-stone-950 border-b border-stone-800/80 gap-2">
+      {/* Top Header: Minimal Full-Screen Preview Bar OR Full Editor Toolbar */}
+      {isHtmlPreviewFullscreen ? (
+        <div className="flex items-center justify-between px-3 sm:px-4 py-2 bg-stone-950 border-b border-stone-800/80 gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-stone-200">
+              <Eye size={13} className="text-emerald-400" />
+              <span>Full-Screen Preview</span>
+            </span>
+            {executionTime !== null && (
+              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
+                {executionTime}ms
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={runCode}
+              disabled={isRunning}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-sm disabled:opacity-50"
+              title="Re-run Website (Ctrl + Enter)"
+            >
+              {isRunning ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} fill="currentColor" />}
+              <span>Run</span>
+            </button>
+
+            <button
+              onClick={() => setIsFullscreen(false)}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-800 hover:bg-stone-700 active:scale-95 text-stone-100 border border-stone-700 rounded-lg text-xs font-semibold transition-all"
+              title="Exit Full-Screen Preview (Esc)"
+              aria-label="Exit Full-Screen Preview"
+            >
+              <Minimize2 size={13} />
+              <span>Exit Preview</span>
+              <kbd className="hidden sm:inline text-[10px] font-mono text-stone-400 bg-stone-900 px-1.5 py-0.5 rounded border border-stone-700">Esc</kbd>
+            </button>
+          </div>
+        </div>
+      ) : (
+      <div className="flex flex-wrap items-center justify-between px-3 sm:px-4 py-2.5 bg-stone-950 border-b border-stone-800/80 gap-2 flex-shrink-0">
         {/* Languages */}
         <div className="flex items-center gap-1 bg-stone-900/80 p-0.5 rounded-lg border border-stone-800/80">
           {(['javascript', 'html', 'python', 'sql', 'rust', 'cpp'] as PlaygroundLanguage[]).map(lang => (
@@ -635,29 +621,56 @@ ${sanitizeInput(code.slice(0, 4000))}
               <RotateCcw size={14} />
             </button>
             <button
-              onClick={() => setIsFullscreen(!isFullscreen)}
+              onClick={() => {
+                if (language === 'html' && !isFullscreen) {
+                  setActiveTab('preview');
+                }
+                setIsFullscreen(!isFullscreen);
+              }}
               className="p-1.5 text-stone-400 hover:text-stone-200 rounded-md hover:bg-stone-800/80 transition-colors"
-              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              title={
+                isFullscreen
+                  ? 'Exit Fullscreen (Esc)'
+                  : language === 'html'
+                  ? 'Full-Screen Preview'
+                  : 'Fullscreen'
+              }
+              aria-label={
+                isFullscreen
+                  ? 'Exit Fullscreen'
+                  : language === 'html'
+                  ? 'Full-Screen Preview'
+                  : 'Fullscreen'
+              }
             >
               {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             </button>
           </div>
         </div>
       </div>
+      )}
 
-      {/* Main Split Grid: Code Editor (Left) & Output Console (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-stone-800 min-h-[480px] max-h-[640px]">
-        {/* Editor Buffer */}
-        <div className="flex flex-col h-full bg-stone-950/60 overflow-hidden">
-          <div className="flex items-center justify-between px-3 py-1.5 bg-stone-950/80 border-b border-stone-800/60 text-[10px] font-mono text-stone-500">
+      {/* Main Split Grid: Code Editor (Left) & Output Console / Preview (Right) */}
+      <div
+        className={`grid divide-stone-800 ${
+          isHtmlPreviewFullscreen
+            ? 'grid-cols-1 flex-1 min-h-0'
+            : isFullscreen
+            ? 'grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x flex-1 min-h-0'
+            : 'grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x h-[540px]'
+        }`}
+      >
+        {/* Editor Buffer (hidden in HTML Full-Screen Preview without unmounting state) */}
+        <div className={`flex-col h-full min-h-0 bg-stone-950/60 overflow-hidden ${isHtmlPreviewFullscreen ? 'hidden' : 'flex'}`}>
+          <div className="flex items-center justify-between px-3 py-1.5 bg-stone-950/80 border-b border-stone-800/60 text-[10px] font-mono text-stone-500 flex-shrink-0">
             <span>Buffer: {language}</span>
             <span>{lineCount}L • {code.length}C</span>
           </div>
 
-          <div className="flex flex-1 overflow-hidden font-mono text-xs sm:text-sm">
+          <div className="flex flex-1 min-h-0 overflow-y-auto font-mono text-xs sm:text-sm items-start">
             {/* Line numbers */}
-            <div className="py-3 px-2 bg-stone-950/40 select-none text-stone-600 text-right font-mono text-xs w-9 flex-shrink-0 border-r border-stone-800/40">
-              {Array.from({ length: Math.max(lineCount, 16) }).map((_, i) => (
+            <div className="py-3 px-2 bg-stone-950/40 select-none text-stone-600 text-right font-mono text-xs w-10 flex-shrink-0 border-r border-stone-800/40 min-h-full">
+              {Array.from({ length: Math.max(lineCount, 20) }).map((_, i) => (
                 <div key={i} className="leading-6">
                   {i + 1}
                 </div>
@@ -672,7 +685,8 @@ ${sanitizeInput(code.slice(0, 4000))}
               onKeyDown={handleKeyDown}
               readOnly={readOnly}
               spellCheck={false}
-              className="flex-1 p-3 bg-transparent text-stone-100 resize-none outline-none leading-6 font-mono selection:bg-primary/30 w-full overflow-auto whitespace-pre tab-2"
+              rows={Math.max(lineCount, 20)}
+              className="flex-1 p-3 bg-transparent text-stone-100 resize-none outline-none leading-6 font-mono selection:bg-primary/30 w-full overflow-x-auto overflow-y-hidden whitespace-pre tab-2 min-h-full"
               placeholder={
                 language === 'html'
                   ? '<!-- Write HTML/CSS/JS here... -->'
@@ -691,9 +705,10 @@ ${sanitizeInput(code.slice(0, 4000))}
         </div>
 
         {/* Output Side */}
-        <div className="flex flex-col h-full bg-stone-950 overflow-hidden">
-          {/* Output Switcher Tabs */}
-          <div className="flex items-center justify-between px-3 py-1.5 bg-stone-950 border-b border-stone-800 text-xs">
+        <div className="flex flex-col h-full min-h-0 bg-stone-950 overflow-hidden">
+          {/* Output Switcher Tabs (hidden in HTML Full-Screen Preview) */}
+          {!isHtmlPreviewFullscreen && (
+          <div className="flex items-center justify-between px-3 py-1.5 bg-stone-950 border-b border-stone-800 text-xs flex-shrink-0">
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setActiveTab('console')}
@@ -741,17 +756,40 @@ ${sanitizeInput(code.slice(0, 4000))}
                   <Trash2 size={12} />
                 </button>
               )}
+              {language === 'html' && activeTab === 'preview' && (
+                <button
+                  onClick={() => setIsFullscreen(true)}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 text-[10px] font-mono transition-colors"
+                  title="Full-Screen Preview"
+                  aria-label="Full-Screen Preview"
+                >
+                  <Maximize2 size={11} />
+                  <span>Full-Screen</span>
+                </button>
+              )}
             </div>
           </div>
+          )}
 
           {/* Active Tab View */}
-          <div className="flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed">
+          <div
+            className={`flex-1 min-h-0 font-mono text-xs leading-relaxed ${
+              activeTab === 'preview' && language === 'html'
+                ? isHtmlPreviewFullscreen
+                  ? 'p-0 overflow-hidden'
+                  : 'p-2 overflow-hidden'
+                : 'overflow-auto p-3'
+            }`}
+          >
             {activeTab === 'preview' && language === 'html' ? (
               <iframe
                 ref={previewFrameRef}
                 title="Preview"
                 sandbox="allow-scripts"
-                className="w-full h-full border-0 bg-white rounded-lg shadow-inner min-h-[360px]"
+                srcDoc={htmlSrcDoc}
+                className={`w-full h-full border-0 bg-white ${
+                  isHtmlPreviewFullscreen ? 'rounded-none' : 'rounded-lg shadow-inner'
+                }`}
               />
             ) : (
               <div className="space-y-1.5">
@@ -818,9 +856,9 @@ ${sanitizeInput(code.slice(0, 4000))}
         </div>
       </div>
 
-      {/* AI Assistant Drawer */}
+      {/* AI Assistant Drawer (hidden in HTML Full-Screen Preview) */}
       <AnimatePresence>
-        {(aiPromptType || aiResponse || isAiLoading) && (
+        {!isHtmlPreviewFullscreen && (aiPromptType || aiResponse || isAiLoading) && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
@@ -851,10 +889,42 @@ ${sanitizeInput(code.slice(0, 4000))}
             )}
 
             {aiResponse && !isAiLoading && (
-              <div className="max-h-48 overflow-y-auto pr-1">
-                <pre className="whitespace-pre-wrap bg-stone-900 p-2.5 rounded-lg border border-stone-800 text-xs font-mono text-stone-200">
+              <div className="max-h-64 overflow-y-auto pr-1 bg-stone-900 p-3.5 rounded-lg border border-stone-800 text-xs text-stone-200 leading-relaxed space-y-2">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    h1: ({ children }) => <h3 className="text-sm font-bold text-stone-100 mt-2 mb-1">{children}</h3>,
+                    h2: ({ children }) => <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider mt-2.5 mb-1">{children}</h3>,
+                    h3: ({ children }) => <h4 className="text-xs font-bold text-stone-100 mt-2 mb-1">{children}</h4>,
+                    p: ({ children }) => <p className="text-xs text-stone-300 leading-relaxed mb-1.5">{children}</p>,
+                    ul: ({ children }) => <ul className="list-disc pl-4 space-y-1 text-stone-300 mb-2">{children}</ul>,
+                    ol: ({ children }) => <ol className="list-decimal pl-4 space-y-1 text-stone-300 mb-2">{children}</ol>,
+                    li: ({ children }) => <li className="text-xs leading-relaxed">{children}</li>,
+                    strong: ({ children }) => <strong className="font-semibold text-stone-100">{children}</strong>,
+                    code: ({ className, children }) => {
+                      const isBlock = Boolean(className);
+                      return isBlock ? (
+                        <code className="block bg-stone-950 border border-stone-800 rounded-md p-2.5 my-1.5 font-mono text-[11px] text-emerald-300 overflow-x-auto whitespace-pre">
+                          {children}
+                        </code>
+                      ) : (
+                        <code className="bg-stone-800 text-amber-300 px-1 py-0.5 rounded font-mono text-[11px]">
+                          {children}
+                        </code>
+                      );
+                    },
+                    pre: ({ children }) => <pre className="m-0">{children}</pre>,
+                    table: ({ children }) => (
+                      <div className="overflow-x-auto my-2">
+                        <table className="w-full text-left border-collapse text-[11px] border border-stone-800">{children}</table>
+                      </div>
+                    ),
+                    th: ({ children }) => <th className="p-1.5 bg-stone-950 border-b border-stone-800 font-semibold text-stone-200">{children}</th>,
+                    td: ({ children }) => <td className="p-1.5 border-b border-stone-800/60 text-stone-300">{children}</td>,
+                  }}
+                >
                   {aiResponse}
-                </pre>
+                </ReactMarkdown>
               </div>
             )}
           </motion.div>

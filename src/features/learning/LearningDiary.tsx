@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useData } from '../../contexts/DataContext';
 import { Plan } from '../../types/index';
+import { createFallbackSVG } from '../../utils/createFallbackImage';
 
 const DiaryCard: React.FC<{ plan: Plan }> = ({ plan }) => {
     const navigate = useNavigate();
@@ -57,9 +58,11 @@ const DiaryCard: React.FC<{ plan: Plan }> = ({ plan }) => {
         return 'Start';
     }
 
-    // Generate fallback URL synchronously for render
-    const fallbackPrompt = `Super-premium 3D digital art for "${plan.subject || plan.title}" in Nano Banana design system. Bold chunky silhouette, glossy injection-molded plastic finish, soft-radius corners, volumetric isometric view, wax-plastic SSS textures, neon gradients on dark obsidian, studio lighting, Octane render finish, 8k, nologo`;
-    const fallbackImage = `https://pollinations.ai/p/${encodeURIComponent(fallbackPrompt)}?width=800&height=400&nologo=true`;
+    // Deterministic educational SVG fallback when coverImage is missing or fails to load
+    const fallbackImage = useMemo(
+        () => createFallbackSVG(plan.title, plan.subject),
+        [plan.title, plan.subject]
+    );
 
     return (
         <div
@@ -71,7 +74,7 @@ const DiaryCard: React.FC<{ plan: Plan }> = ({ plan }) => {
                     src={plan.coverImage || fallbackImage}
                     alt={plan.title}
                     className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                    onError={(e) => { (e.target as HTMLImageElement).src = `https://picsum.photos/seed/${plan.id}/800/400`; }}
+                    onError={(e) => { (e.target as HTMLImageElement).src = fallbackImage; }}
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent"></div>
 

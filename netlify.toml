@@ -13,6 +13,11 @@
   status = 200
 
 [[redirects]]
+  from = "/api/code-runner"
+  to = "/.netlify/functions/code-runner-proxy"
+  status = 200
+
+[[redirects]]
   from = "/api/feedback/*"
   to = "https://formspree.io/:splat"
   status = 200

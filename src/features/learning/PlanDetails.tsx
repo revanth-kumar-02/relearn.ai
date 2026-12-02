@@ -4,6 +4,7 @@ import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
 import StudyTimer from './StudyTimer';
 import { generatePlanCoverImage } from '../../services/ai/imageService';
+import { createFallbackSVG } from '../../utils/createFallbackImage';
 import { exportPlanAsPDF } from '../../services/api/documentService';
 import Icon from '../../components/ui/Icon';
 import Skeleton from '../../components/ui/Skeleton';
@@ -105,13 +106,12 @@ const PlanDetails: React.FC = () => {
 
   useEffect(() => {
       if (!currentPlan) return;
-      
-      const primarySrc = currentPlan.coverImage || '';
-      const fallbackPrompt = `${currentPlan.subject ? currentPlan.subject + ' ' : ''}${currentPlan.title} abstract digital art high quality`;
-      const pollinationsFallback = `https://picsum.photos/seed/${currentPlan.id}/1280/720`;
 
-      if (!primarySrc || primarySrc.includes('pollinations.ai')) {
-          setResolvedImage(pollinationsFallback);
+      const primarySrc = currentPlan.coverImage || '';
+      const svgFallback = createFallbackSVG(currentPlan.title, currentPlan.subject);
+
+      if (!primarySrc) {
+          setResolvedImage(svgFallback);
           return;
       }
 
@@ -122,7 +122,7 @@ const PlanDetails: React.FC = () => {
 
       const img = new Image();
       img.onload = () => setResolvedImage(primarySrc);
-      img.onerror = () => setResolvedImage(pollinationsFallback);
+      img.onerror = () => setResolvedImage(svgFallback);
       img.src = primarySrc;
   }, [currentPlan?.coverImage, currentPlan?.id, currentPlan?.title, currentPlan?.subject]);
 
@@ -187,7 +187,18 @@ const PlanDetails: React.FC = () => {
       if (!currentPlan) return;
       setIsRegeneratingImage(true);
       try {
-          const newImage = await generatePlanCoverImage(currentPlan.title);
+          const newImage = await generatePlanCoverImage(
+              {
+                  planId: currentPlan.id,
+                  title: currentPlan.title,
+                  subject: currentPlan.subject,
+                  description: currentPlan.description,
+                  difficulty: currentPlan.difficulty,
+                  topics: planTasks.slice(0, 6).map(t => t.subtitle || t.title),
+                  regenerate: true,
+              },
+              { regenerate: true }
+          );
           if (newImage) {
             await updatePlan(currentPlan.id, { coverImage: newImage });
             showToast("New cover generated!", "success");

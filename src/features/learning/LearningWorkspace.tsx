@@ -1012,25 +1012,6 @@ const LearningWorkspace: React.FC = () => {
                     />
                   </section>
 
-                  {/* Dedicated Projects Gateway */}
-                  <div className="p-6 rounded-2xl bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-primary font-bold text-sm">
-                        <Rocket size={16} />
-                        <span>Ready to build practical software?</span>
-                      </div>
-                      <p className="text-xs text-stone-500 dark:text-stone-400 max-w-xl leading-relaxed">
-                        Theoretical concepts from this lesson are ready to be implemented. Visit the dedicated Projects workspace to build real-world milestones with language-specific toolchains.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => navigate('/projects')}
-                      className="px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-primary/20 transition-all shrink-0"
-                    >
-                      <span>Explore Projects</span>
-                      <ArrowRight size={14} />
-                    </button>
-                  </div>
                 </div>
 
                 {/* Notes Area */}
