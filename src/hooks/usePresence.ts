@@ -1,41 +1,71 @@
 import { useEffect, useRef } from 'react';
 import { adminService } from '../services/api/adminService';
+import {
+  PRESENCE_HEARTBEAT_INTERVAL_MS,
+  trackRealtimePresence,
+} from '../services/api/presenceService';
 
 /**
- * Hook to automatically update the user's presence (last_seen) in the database.
- * Only updates when the app is in focus to save DB calls, and throttles requests.
+ * Maintains the authenticated user's live presence:
+ * - Updates last_active_at / last_seen UTC timestamps in Supabase on a 45s heartbeat
+ * - Tracks per-tab presence via Supabase Realtime Presence (multi-tab safe)
+ * - Recovers automatically on tab focus, visibility, and network reconnection
  */
-export const usePresence = (userId?: string, pathname?: string) => {
-  const presenceInterval = useRef<NodeJS.Timeout | null>(null);
+export const usePresence = (userId?: string, _pathname?: string) => {
+  const presenceInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tabIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2)
+  );
 
   useEffect(() => {
     if (!userId) return;
 
-    const updatePresence = () => {
-      // Only update if document is visible
-      if (document.visibilityState === 'visible') {
-        adminService.updatePresence(userId);
+    const tabId = tabIdRef.current;
+
+    const sendHeartbeat = (reason: string) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (import.meta.env.DEV) {
+        console.debug('[Presence] Heartbeat:', {
+          userId,
+          tabId,
+          reason,
+          timestamp: new Date().toISOString(),
+        });
       }
+      adminService.updatePresence(userId);
     };
 
-    // Initial update
-    updatePresence();
+    // Initial heartbeat + Realtime Presence tracking
+    sendHeartbeat('init');
+    const stopRealtime = trackRealtimePresence(userId, tabId);
 
-    // Update every 60 seconds
-    presenceInterval.current = setInterval(updatePresence, 60 * 1000);
+    presenceInterval.current = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat('interval');
+      }
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
 
-    // Also update when user comes back to the tab
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        updatePresence();
+        sendHeartbeat('visibility');
       }
     };
 
+    const handleFocus = () => sendHeartbeat('focus');
+    const handleOnline = () => sendHeartbeat('network_online');
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       if (presenceInterval.current) clearInterval(presenceInterval.current);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+      stopRealtime();
     };
-  }, [userId, pathname]);
+  }, [userId]);
 };

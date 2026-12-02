@@ -54,6 +54,8 @@ const ArchivedPlans = lazy(() => import('../features/learning/ArchivedPlans'));
 const ChatBot = lazy(() => import('../features/ai/ChatBot'));
 const TemplateGallery = lazy(() => import('../features/learning/TemplateGallery'));
 const SharedPlanView = lazy(() => import('../features/learning/SharedPlanView'));
+const PublicLearnerProfilePage = lazy(() => import('../features/profile/PublicLearnerProfilePage'));
+const VerifyCredentialPage = lazy(() => import('../features/profile/VerifyCredentialPage'));
 const StudyRooms = lazy(() => import('../features/learning/StudyRooms'));
 const RoomView = lazy(() => import('../features/learning/RoomView'));
 const AdminDashboard = lazy(() => import('../features/dashboard/AdminDashboard'));
@@ -258,7 +260,7 @@ const AppContent: React.FC = () => {
 
   const isKnownRoute = (path: string) => {
     if (validRoutePrefixes.includes(path)) return true;
-    if (path.startsWith('/shared/') || path.startsWith('/rooms/')) return true;
+    if (path.startsWith('/shared/') || path.startsWith('/rooms/') || path.startsWith('/u/') || path.startsWith('/verify/')) return true;
     return false;
   };
 
@@ -322,6 +324,8 @@ const AppContent: React.FC = () => {
   const hideMobileNavPaths = [
     ...authPaths,
     '/playground',
+    '/u/',
+    '/verify/',
     '/learning-workspace',
     '/add-task',
     '/edit-task',
@@ -335,6 +339,8 @@ const AppContent: React.FC = () => {
   const hideSidebarPaths = [
     ...authPaths,
     '/playground',
+    '/u/',
+    '/verify/',
     '/rooms/'
   ];
 
@@ -558,6 +564,8 @@ const AppContent: React.FC = () => {
                         <Route path="/create-plan" element={<ProtectedRoute><CreatePlan /></ProtectedRoute>} />
                         <Route path="/templates" element={<ProtectedRoute><TemplateGallery /></ProtectedRoute>} />
                         <Route path="/shared/:slug" element={<SharedPlanView />} />
+                        <Route path="/u/:publicId" element={<PublicLearnerProfilePage />} />
+                        <Route path="/verify/:credentialId" element={<VerifyCredentialPage />} />
                         <Route path="/help-center" element={<ProtectedRoute><HelpCenter /></ProtectedRoute>} />
                         <Route path="/feedback" element={<ProtectedRoute><Feedback /></ProtectedRoute>} />
                         <Route path="/archived" element={<ProtectedRoute><ArchivedPlans /></ProtectedRoute>} />

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from '../../../components/ui/Icon';
 import { UserAdminData, adminService } from '../../../services/api/adminService';
+import { subscribeToPresenceUpdates } from '../../../services/api/presenceService';
 
 interface UserManagementPanelProps {
     users: UserAdminData[];
@@ -143,6 +144,18 @@ const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     const [activities, setActivities] = useState<any[]>([]);
     const [analytics, setAnalytics] = useState<any | null>(null);
     const [loadingActivities, setLoadingActivities] = useState(false);
+    const [realtimeOnlineIds, setRealtimeOnlineIds] = useState<Set<string>>(new Set());
+    const [liveTimestamps, setLiveTimestamps] = useState<Record<string, string>>({});
+
+    useEffect(() => {
+        const unsubscribe = subscribeToPresenceUpdates({
+            onOnlineUsersChange: (onlineIds) => setRealtimeOnlineIds(onlineIds),
+            onUserTimestampUpdate: (uid, lastActiveAt) => {
+                setLiveTimestamps((prev) => ({ ...prev, [uid]: lastActiveAt }));
+            },
+        });
+        return unsubscribe;
+    }, []);
 
     useEffect(() => {
         if (selectedUser) {
@@ -215,9 +228,17 @@ const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                             </tr>
                         ) : (
                             users.map((u, idx) => {
-                            const lastActive = u.last_active_at || u.last_seen;
+                            const lastActive = liveTimestamps[u.id] || u.last_active_at || u.last_seen;
                             const lastLogin = u.last_sign_in_at || u.last_login_at || u.last_login;
-                            const status = getStatusInfo(lastActive);
+                            const status = realtimeOnlineIds.has(u.id)
+                                ? {
+                                    text: 'Online',
+                                    dotColor: 'bg-emerald-500',
+                                    textColor: 'text-emerald-600 dark:text-emerald-450',
+                                    bgColor: 'bg-emerald-500/10',
+                                    icon: '🟢'
+                                  }
+                                : getStatusInfo(lastActive);
                             return (
                                 <tr key={u.id} className="hover:bg-gray-50/30 dark:hover:bg-stone-900/30 transition-colors">
                                     <td className="px-8 py-5">

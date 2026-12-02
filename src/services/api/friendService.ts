@@ -28,8 +28,8 @@ export const friendService = {
       .from('friendships')
       .select(`
         *,
-        requester:requester_id(id, name, username, profilePicture),
-        receiver:receiver_id(id, name, username, profilePicture)
+        requester:requester_id(id, name, username, profilePicture, last_active_at, last_seen),
+        receiver:receiver_id(id, name, username, profilePicture, last_active_at, last_seen)
       `)
       .or(`requester_id.eq.${userId},receiver_id.eq.${userId}`)
       .eq('status', 'accepted');

@@ -6,6 +6,22 @@ import { useToast } from '../../contexts/ToastContext';
 import { useTutorial } from '../../contexts/TutorialContext';
 import { User } from '../../types/index';
 import { friendService, FriendRequest } from '../../services/api/friendService';
+import {
+  subscribeToPresenceUpdates,
+  isUserOnline,
+  formatLastSeen,
+} from '../../services/api/presenceService';
+import {
+  getOrCreatePublicProfile,
+  updatePublicProfileSettings,
+  getCanonicalPublicProfileUrl,
+  getCanonicalVerifyUrl,
+  generateQrDataUrl,
+  ensureBadgeCredential,
+  renderDigitalIdToPng,
+  PublicProfileSettings,
+  DEFAULT_VISIBILITY_SETTINGS,
+} from '../../services/api/identityService';
 import { BADGES } from '../../services/api/gamificationService';
 import { supabase } from '../../lib/supabase';
 import { uploadProfileAvatar } from '../../services/api/dataService';
@@ -116,6 +132,50 @@ const Profile: React.FC = () => {
       console.error('Failed to load friends:', err);
     }
   };
+
+  const [friendOnlineIds, setFriendOnlineIds] = useState<Set<string>>(new Set());
+  const [friendLiveTimestamps, setFriendLiveTimestamps] = useState<Record<string, string>>({});
+  const [publicProfile, setPublicProfile] = useState<PublicProfileSettings | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [downloadingId, setDownloadingId] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    getOrCreatePublicProfile(user.id, user.name, user.username)
+      .then(async (settings) => {
+        if (!active) return;
+        setPublicProfile(settings);
+        const url = getCanonicalPublicProfileUrl(settings.public_profile_id);
+        const qr = await generateQrDataUrl(url, 180);
+        if (active) setQrDataUrl(qr);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.name, user?.username]);
+
+  useEffect(() => {
+    if (!user?.id || friends.length === 0) return;
+    const friendIdSet = new Set(friends.map((f) => f.id));
+    const unsubscribe = subscribeToPresenceUpdates({
+      onOnlineUsersChange: (onlineIds) => {
+        const filtered = new Set<string>();
+        for (const id of onlineIds) {
+          if (friendIdSet.has(id)) filtered.add(id);
+        }
+        setFriendOnlineIds(filtered);
+      },
+      onUserTimestampUpdate: (uid, lastActiveAt) => {
+        if (!friendIdSet.has(uid)) return;
+        setFriendLiveTimestamps((prev) => ({ ...prev, [uid]: lastActiveAt }));
+      },
+    });
+    return unsubscribe;
+  }, [user?.id, friends]);
 
   const handleViewProfile = async (userId: string) => {
     setIsFetchingProfile(true);
@@ -487,19 +547,109 @@ const Profile: React.FC = () => {
                   <div>
                     <p className="text-[8px] text-zinc-600 uppercase tracking-[0.2em] mb-1">Identity Number</p>
                     <p className="font-mono text-sm tracking-widest text-zinc-400 shadow-black drop-shadow-sm">
-                      {user.username ? user.username.toUpperCase() : user.id.split('-')[0].toUpperCase()}
+                      {publicProfile?.public_profile_id || (user.username ? user.username.toUpperCase() : user.id.split('-')[0].toUpperCase())}
                     </p>
                   </div>
 
-                  {/* QR Code */}
-                  <div className="p-1 bg-white rounded-sm border border-[#D4AF37]/30">
-                    <img src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${user.id}`} alt="QR" className="w-10 h-10" />
-                  </div>
+                  {/* Interactive QR Code */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (publicProfile?.public_profile_id) {
+                        navigate(`/u/${publicProfile.public_profile_id}`);
+                      }
+                    }}
+                    title="Open Public Learner Profile"
+                    className="p-1 bg-white rounded-sm border border-[#D4AF37]/30 hover:scale-105 transition-transform cursor-pointer"
+                  >
+                    {qrDataUrl ? (
+                      <img src={qrDataUrl} alt="Learner Profile QR" className="w-10 h-10" />
+                    ) : (
+                      <div className="w-10 h-10 bg-zinc-200 animate-pulse" />
+                    )}
+                  </button>
                 </div>
               </div>
             </div>
 
           </div>
+
+          {/* Digital Learner Identity Actions */}
+          {publicProfile && (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigate(`/u/${publicProfile.public_profile_id}`)}
+                className="px-3 py-1.5 rounded-xl bg-stone-900 dark:bg-white/10 text-white text-xs font-semibold hover:bg-stone-800 transition-colors"
+              >
+                View Public Profile
+              </button>
+              <button
+                type="button"
+                disabled={downloadingId}
+                onClick={async () => {
+                  setDownloadingId(true);
+                  try {
+                    const pngUrl = await renderDigitalIdToPng({
+                      displayName: user.name,
+                      publicProfileId: publicProfile.public_profile_id,
+                      level: levelInfo.level,
+                      levelTitle: levelInfo.title,
+                      profilePicture: user.profilePicture,
+                      plansCreated: stats.plansCreated,
+                      completionRate: stats.completionRate,
+                      streak: stats.streak,
+                      totalHours: stats.totalHours,
+                      verifiedCount: (user.stats?.badges || []).length,
+                      publicUrl: getCanonicalPublicProfileUrl(publicProfile.public_profile_id),
+                    });
+                    const a = document.createElement('a');
+                    a.href = pngUrl;
+                    a.download = `relearn-id-${publicProfile.public_profile_id}.png`;
+                    a.click();
+                    showToast('Digital Learner ID downloaded!', 'success');
+                  } catch {
+                    showToast('Failed to generate ID image.', 'error');
+                  } finally {
+                    setDownloadingId(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-[#D4AF37]/15 text-[#9a7b18] dark:text-[#D4AF37] border border-[#D4AF37]/30 text-xs font-semibold hover:bg-[#D4AF37]/25 transition-colors disabled:opacity-50"
+              >
+                {downloadingId ? 'Generating...' : 'Download ID (PNG)'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const url = getCanonicalPublicProfileUrl(publicProfile.public_profile_id);
+                  if (navigator.share) {
+                    try {
+                      await navigator.share({
+                        title: `${user.name} — Relearn.ai Learner ID`,
+                        text: 'Connect with me on Relearn.ai',
+                        url,
+                      });
+                      return;
+                    } catch {
+                      // Fall back to clipboard
+                    }
+                  }
+                  await navigator.clipboard.writeText(url);
+                  showToast('Public profile link copied!', 'success');
+                }}
+                className="px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-white/5 text-text-primary-light dark:text-text-primary-dark text-xs font-semibold hover:bg-stone-200 dark:hover:bg-white/10 transition-colors"
+              >
+                Share / Copy Link
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPrivacyModal(true)}
+                className="px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-white/5 text-text-secondary-light text-xs font-semibold hover:bg-stone-200 dark:hover:bg-white/10 transition-colors"
+              >
+                Privacy
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Stats Section */}
@@ -748,19 +898,33 @@ const Profile: React.FC = () => {
                     <p className="text-center py-6 text-xs text-text-secondary-light italic">No friends added yet. Share your ID to get started!</p>
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {friends.map(friend => (
+                      {friends.map(friend => {
+                        const lastActive = friendLiveTimestamps[friend.id] || friend.last_active_at || friend.last_seen;
+                        const online = isUserOnline(lastActive, friendOnlineIds, friend.id);
+                        return (
                         <div key={friend.id} className="flex items-center justify-between p-3 rounded-2xl bg-gray-50 dark:bg-white/5 border border-border-light dark:border-border-dark group">
                           <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-full bg-gray-200 dark:bg-white/10 flex items-center justify-center overflow-hidden border border-white/10">
-                              {friend.profilePicture ? (
-                                <img src={friend.profilePicture} className="w-full h-full object-cover" />
-                              ) : (
-                                <span className="text-sm font-bold text-text-secondary-light">{friend.name.charAt(0)}</span>
-                              )}
+                            <div className="relative w-10 h-10 rounded-full bg-gray-200 dark:bg-white/10 flex items-center justify-center border border-white/10">
+                              <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                                {friend.profilePicture ? (
+                                  <img src={friend.profilePicture} className="w-full h-full object-cover" />
+                                ) : (
+                                  <span className="text-sm font-bold text-text-secondary-light">{friend.name.charAt(0)}</span>
+                                )}
+                              </div>
+                              <span
+                                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-stone-900 ${online ? 'bg-emerald-500' : 'bg-stone-400'}`}
+                                title={online ? 'Online' : formatLastSeen(lastActive)}
+                              />
                             </div>
                             <div>
                               <p className="text-sm font-bold text-text-primary-light dark:text-text-primary-dark">{friend.name}</p>
-                              <p className="text-[10px] text-text-secondary-light">@{friend.username}</p>
+                              <div className="flex items-center gap-1.5 text-[10px]">
+                                <span className={`inline-flex items-center gap-1 font-semibold ${online ? 'text-emerald-600 dark:text-emerald-400' : 'text-text-secondary-light'}`}>
+                                  <span className={`w-1.5 h-1.5 rounded-full ${online ? 'bg-emerald-500' : 'bg-stone-400'}`} />
+                                  {online ? 'Online' : `Offline · ${formatLastSeen(lastActive)}`}
+                                </span>
+                              </div>
                             </div>
                           </div>
                           <div className="flex items-center gap-1">
@@ -792,7 +956,8 @@ const Profile: React.FC = () => {
                             </button>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1059,6 +1224,111 @@ const Profile: React.FC = () => {
                   <span>Badges: <strong>{(viewingProfileUser.stats.badges || []).length}</strong></span>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Public Profile Privacy Settings Modal */}
+      {showPrivacyModal && publicProfile && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-surface-dark border border-border-light dark:border-border-dark p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Public Learner Profile Privacy</h3>
+              <button
+                type="button"
+                onClick={() => setShowPrivacyModal(false)}
+                className="p-1 rounded-lg hover:bg-stone-100 dark:hover:bg-white/5 text-text-secondary-light"
+              >
+                <span className="material-symbols-outlined text-lg">close</span>
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <label className="flex items-center justify-between p-3 rounded-xl bg-stone-50 dark:bg-white/5 cursor-pointer">
+                <div>
+                  <p className="font-bold">Enable Public Profile</p>
+                  <p className="text-[11px] text-text-secondary-light">Allow others to view your profile via QR or link</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={publicProfile.is_public}
+                  onChange={(e) =>
+                    setPublicProfile({ ...publicProfile, is_public: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-primary"
+                />
+              </label>
+
+              {(
+                [
+                  ['showAvatar', 'Display Profile Picture'],
+                  ['showPlans', 'Display Active Learning Plans'],
+                  ['showProgress', 'Display Learning Progress'],
+                  ['showStats', 'Display Learning Statistics'],
+                  ['showBadges', 'Display Earned Badges'],
+                ] as const
+              ).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-stone-50 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  <span className="font-semibold">{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(
+                      (publicProfile.visibility_settings || DEFAULT_VISIBILITY_SETTINGS)[key]
+                    )}
+                    onChange={(e) =>
+                      setPublicProfile({
+                        ...publicProfile,
+                        visibility_settings: {
+                          ...(publicProfile.visibility_settings || DEFAULT_VISIBILITY_SETTINGS),
+                          [key]: e.target.checked,
+                        },
+                      })
+                    }
+                    className="w-4 h-4 accent-primary"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPrivacyModal(false)}
+                className="px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingPrivacy}
+                onClick={async () => {
+                  setSavingPrivacy(true);
+                  try {
+                    const updated = await updatePublicProfileSettings(user.id, {
+                      is_public: publicProfile.is_public,
+                      visibility_settings: publicProfile.visibility_settings,
+                    });
+                    setPublicProfile(updated);
+                    showToast('Privacy settings saved!', 'success');
+                    setShowPrivacyModal(false);
+                  } catch (err: any) {
+                    showToast(err?.message || 'Failed to save privacy settings.', 'error');
+                  } finally {
+                    setSavingPrivacy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark disabled:opacity-50"
+              >
+                {savingPrivacy ? 'Saving...' : 'Save Privacy'}
+              </button>
             </div>
           </div>
         </div>

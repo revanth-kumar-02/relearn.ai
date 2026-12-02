@@ -371,8 +371,8 @@ const AdminDashboard: React.FC = () => {
                         </>
                     )}
 
-                    {/* Pagination */}
-                    {totalPages > 1 && (
+                    {/* Pagination (not applicable to Overview) */}
+                    {activeTab !== 'overview' && totalPages > 1 && (
                         <div className="mt-8 flex items-center justify-between bg-white dark:bg-surface-dark p-6 rounded-[2rem] border border-border-light dark:border-border-dark shadow-sm">
                             <button
                                 disabled={currentPage === 1}
