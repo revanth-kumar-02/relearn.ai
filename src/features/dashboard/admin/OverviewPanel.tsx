@@ -5,6 +5,7 @@ import KPICard from './KPICard';
 import { GlobalStats, adminService } from '../../../services/api/adminService';
 import { marathonService } from '../../../services/api/marathonService';
 import { useToast } from '../../../contexts/ToastContext';
+import { subscribeToPresenceUpdates } from '../../../services/api/presenceService';
 
 const AdminCharts = React.lazy(() => import('./AdminCharts'));
 
@@ -46,6 +47,14 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
         activeMarathonsCount: 0,
         isLoading: true
     });
+    const [realtimeOnlineCount, setRealtimeOnlineCount] = React.useState<number | null>(null);
+
+    React.useEffect(() => {
+        const unsubscribe = subscribeToPresenceUpdates({
+            onOnlineUsersChange: (onlineIds) => setRealtimeOnlineCount(onlineIds.size),
+        });
+        return unsubscribe;
+    }, []);
 
     React.useEffect(() => {
         let isMounted = true;
@@ -305,7 +314,16 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
                                 analytics.featureUsage.slice(0, 5).map((feat: any, idx: number) => {
                                     const maxCount = analytics.featureUsage[0].count || 1;
                                     const percentage = (feat.count / maxCount) * 100;
-                                    return (
+                                    const [realtimeOnlineCount, setRealtimeOnlineCount] = React.useState<number | null>(null);
+
+    React.useEffect(() => {
+        const unsubscribe = subscribeToPresenceUpdates({
+            onOnlineUsersChange: (onlineIds) => setRealtimeOnlineCount(onlineIds.size),
+        });
+        return unsubscribe;
+    }, []);
+
+    return (
                                         <div key={idx} className="space-y-2">
                                             <div className="flex justify-between text-xs font-bold">
                                                 <span className="capitalize tracking-tight text-slate-700 dark:text-stone-300">

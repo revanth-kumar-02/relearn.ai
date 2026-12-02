@@ -57,12 +57,12 @@ export const adminService = {
 
       return {
         totalUsers: data.totalUsers || 0,
-        activeUsers24h: Math.floor((data.totalUsers || 0) * 0.4), // Mock ratio
+        activeUsers24h: data.activeUsers24h ?? 0,
         onlineUsers: data.onlineUsers || 0,
         totalPlans: data.totalPlans || 0,
         totalRooms: data.totalRooms || 0,
         totalMessages: data.totalMessages || 0,
-        averageStudyTime: 42, // Mock avg
+        averageStudyTime: data.averageStudyTime ?? 0,
         apiUsage: data.apiUsage || { used: 0, limit: 10000000 }
       };
     } catch (err: any) {
@@ -851,7 +851,7 @@ export const adminService = {
 
       const featureUsage = Object.entries(featureCounts).map(([feature, count]) => ({
         feature,
-        count: count || Math.floor(Math.random() * 15) + 2
+        count
       })).sort((a, b) => b.count - a.count);
 
       const dailyGrowth: any[] = [];

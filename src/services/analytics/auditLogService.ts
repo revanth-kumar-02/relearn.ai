@@ -51,6 +51,27 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'newsletter.unsubscribe': 'Removed newsletter subscriber',
 };
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function toSupabaseAuditRow(entry: AuditLogEntry) {
+  const hasValidTargetUuid = Boolean(entry.target_id && UUID_RE.test(entry.target_id));
+  const preservedDetails =
+    entry.target_id && !hasValidTargetUuid
+      ? { ...(entry.details || {}), legacy_target_id: entry.target_id }
+      : entry.details;
+
+  return {
+    admin_id: entry.admin_id,
+    admin_email: entry.admin_email,
+    action: entry.action,
+    target_type: entry.target_type,
+    target_id: hasValidTargetUuid ? entry.target_id : null,
+    target_label: entry.target_label || (!hasValidTargetUuid ? entry.target_id : undefined),
+    details: preservedDetails,
+    created_at: entry.created_at,
+  };
+}
+
 /**
  * Record an admin action to the audit log
  */
@@ -77,19 +98,11 @@ export async function logAdminAction(
       created_at: new Date().toISOString(),
     };
 
-    // Try to persist to Supabase
-    const { error } = await supabase
-      .from('admin_audit_logs')
-      .insert({
-        admin_id: entry.admin_id,
-        admin_email: entry.admin_email,
-        action: entry.action,
-        target_type: entry.target_type,
-        target_id: entry.target_id,
-        target_label: entry.target_label,
-        details: entry.details,
-        created_at: entry.created_at,
-      });
+    // Try to persist to Supabase (only if admin_id is a valid UUID; preserve non-UUID target_id in details)
+    const row = toSupabaseAuditRow(entry);
+    const { error } = UUID_RE.test(entry.admin_id)
+      ? await supabase.from('admin_audit_logs').insert(row)
+      : { error: { message: 'Invalid admin_id UUID' } };
 
     if (error) {
       // If table doesn't exist yet, persist locally
@@ -169,23 +182,27 @@ export async function migrateLocalAuditLogs(): Promise<void> {
   const localLogs = getLocalEntries();
   if (localLogs.length === 0) return;
 
+  const validLogs = localLogs.filter((entry) => UUID_RE.test(entry.admin_id));
+  const invalidLogs = localLogs.filter((entry) => !UUID_RE.test(entry.admin_id));
+
+  if (validLogs.length === 0) {
+    console.warn(`[AuditLog] Skipped ${invalidLogs.length} legacy local log(s) with non-UUID admin_id.`);
+    return;
+  }
+
   try {
     const { error } = await supabase
       .from('admin_audit_logs')
-      .insert(localLogs.map(entry => ({
-        admin_id: entry.admin_id,
-        admin_email: entry.admin_email,
-        action: entry.action,
-        target_type: entry.target_type,
-        target_id: entry.target_id,
-        target_label: entry.target_label,
-        details: entry.details,
-        created_at: entry.created_at,
-      })));
+      .insert(validLogs.map(toSupabaseAuditRow));
 
     if (!error) {
-      console.log('[AuditLog] Successfully migrated local logs to Supabase.');
-      localStorage.removeItem(LS_KEY); // Clear local logs once migrated
+      console.log(`[AuditLog] Successfully migrated ${validLogs.length} local log(s) to Supabase.`);
+      if (invalidLogs.length === 0) {
+        localStorage.removeItem(LS_KEY);
+      } else {
+        localStorage.setItem(LS_KEY, JSON.stringify(invalidLogs));
+        console.warn(`[AuditLog] Retained ${invalidLogs.length} legacy log(s) with non-UUID admin_id locally.`);
+      }
     } else {
       console.warn('[AuditLog] Failed to migrate local logs:', error.message);
     }
