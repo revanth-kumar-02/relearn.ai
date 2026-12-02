@@ -1,32 +1,55 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import Icon from '../../components/ui/Icon';
-import { generateConceptCollision, ConceptCollision } from '../../services/ai/conceptCollisionService';
+import { generateConceptCollision, ConceptCollision, CollisionDifficulty } from '../../services/ai/conceptCollisionService';
 import { useData } from '../../contexts/DataContext';
+import { useAuth } from '../../contexts/AuthContext';
 
 const ConceptCollisionWidget: React.FC = () => {
-  const { tasks } = useData();
+  const { tasks, plans } = useData();
+  const { user } = useAuth();
   const [collision, setCollision] = useState<ConceptCollision | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [showAnswer, setShowAnswer] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const requestSeqRef = useRef(0);
 
-  const userTopics = Array.from(new Set(tasks.filter(t => t.status === 'Completed').map(t => t.title))).slice(0, 20);
+  const userTopics = Array.from(
+    new Set(
+      tasks
+        .filter((t) => t.status === 'Completed')
+        .map((t) => (t.subtitle || t.title).replace(/^(day|week)\s*\d+[:\s-]*/i, '').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 20);
+
+  const activeDifficulty = (plans.find((p) => p.status === 'active')?.difficulty || 'Intermediate') as CollisionDifficulty;
 
   const generateNew = async () => {
+    if (isLoading) return;
+    const reqId = ++requestSeqRef.current;
     setIsLoading(true);
     setError('');
     setShowAnswer(false);
     setShowHint(false);
     try {
-      const result = await generateConceptCollision(userTopics);
+      const result = await generateConceptCollision(userTopics, 'English', {
+        userId: user?.id,
+        difficulty: activeDifficulty,
+      });
+      if (requestSeqRef.current !== reqId) return;
       setCollision(result);
     } catch (err: any) {
+      if (requestSeqRef.current !== reqId) return;
       console.error('Concept Collision failed:', err);
       setError(err?.message || 'Failed to create concept collision. Please try again.');
     } finally {
-      setIsLoading(false);
+      if (requestSeqRef.current === reqId) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -117,8 +140,12 @@ const ConceptCollisionWidget: React.FC = () => {
                 animate={{ opacity: 1, height: 'auto' }}
                 className="bg-emerald-50 dark:bg-emerald-950/20 p-3 sm:p-4 rounded-xl border border-emerald-200 dark:border-emerald-800/40"
               >
-                <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 mb-1">Sample Answer</p>
-                <p className="text-xs sm:text-sm text-emerald-700 dark:text-emerald-300 leading-relaxed">{collision.sampleAnswer}</p>
+                <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 mb-2">Sample Answer</p>
+                <div className="prose prose-xs sm:prose-sm dark:prose-invert max-w-none text-emerald-900 dark:text-emerald-200 prose-headings:text-emerald-800 dark:prose-headings:text-emerald-300 prose-headings:font-bold prose-headings:mt-3 prose-headings:mb-1 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-emerald-950 dark:prose-strong:text-emerald-100 leading-relaxed">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {collision.sampleAnswer}
+                  </ReactMarkdown>
+                </div>
               </motion.div>
             )}
 

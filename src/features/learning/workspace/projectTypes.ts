@@ -20,71 +20,12 @@ export function createDefaultHtmlProject(): ProjectWorkspaceState {
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <main class="card">
-    <span class="tag">Multi-File HTML</span>
-    <h1>Relearn.ai Workspace</h1>
-    <p>Edit <code>index.html</code>, <code>style.css</code>, and <code>script.js</code> independently.</p>
-    <div class="row">
-      <button id="counterBtn">Click me</button>
-      <span id="counterOut" class="mono">Clicks: 0</span>
-    </div>
-  </main>
+
   <script src="./script.js"></script>
 </body>
 </html>`,
-    'style.css': `* { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-  font-family: system-ui, -apple-system, sans-serif;
-  background: #f5f4ef;
-  color: #1c1917;
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-}
-.card {
-  width: 100%;
-  max-width: 420px;
-  background: #ffffff;
-  border: 1px solid #e7e5e4;
-  border-radius: 14px;
-  padding: 24px;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.06);
-}
-.tag {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #0f766e;
-  margin-bottom: 8px;
-}
-h1 { font-size: 22px; margin-bottom: 8px; }
-p { font-size: 13px; color: #57534e; margin-bottom: 18px; line-height: 1.5; }
-.row { display: flex; align-items: center; gap: 12px; }
-button {
-  background: #0f766e;
-  color: #ffffff;
-  border: 0;
-  border-radius: 8px;
-  padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.mono { font-family: ui-monospace, monospace; font-size: 13px; }`,
-    'script.js': `let count = 0;
-const btn = document.getElementById('counterBtn');
-const out = document.getElementById('counterOut');
-
-if (btn && out) {
-  btn.addEventListener('click', () => {
-    count += 1;
-    out.textContent = 'Clicks: ' + count;
-    console.log('Button clicked:', count);
-  });
-}`,
+    'style.css': '',
+    'script.js': '',
   };
 
   return {
@@ -130,43 +71,9 @@ const rootEl = document.getElementById('root');
 if (rootEl) {
   createRoot(rootEl).render(<App />);
 }`,
-    'src/App.jsx': `import { useState } from 'react';
-import Header from './components/Header';
-
-export default function App() {
-  const [count, setCount] = useState(0);
-
-  return (
-    <div className="min-h-screen bg-stone-50 p-6">
-      <div className="max-w-lg mx-auto bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-4">
-        <Header title="Multi-File React" subtitle="Edit components & CSS independently" />
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => {
-              setCount((c) => c + 1);
-              console.log('Count:', count + 1);
-            }}
-            className="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-semibold cursor-pointer"
-          >
-            Increment: {count}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}`,
-    'src/components/Header.jsx': `export default function Header({ title, subtitle }) {
-  return (
-    <header className="border-b border-stone-200 pb-3">
-      <p className="text-xs font-bold uppercase tracking-wider text-teal-700">React Workspace</p>
-      <h1 className="text-xl font-bold text-stone-900">{title}</h1>
-      <p className="text-sm text-stone-500">{subtitle}</p>
-    </header>
-  );
-}`,
-    'src/styles/App.css': `.app-accent {
-  color: #0f766e;
-}`,
+    'src/App.jsx': '',
+    'src/components/Header.jsx': '',
+    'src/styles/App.css': '',
   };
 
   return {
