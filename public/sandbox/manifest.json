@@ -1,0 +1,24 @@
+{
+  "packages": {
+    "recharts": {
+      "version": "2.15.4",
+      "file": "/sandbox/pkgs/recharts.js",
+      "bytes": 525129
+    },
+    "lucide-react": {
+      "version": "0.577.0",
+      "file": "/sandbox/pkgs/lucide-react.js",
+      "bytes": 704400
+    },
+    "framer-motion": {
+      "version": "12.34.5",
+      "file": "/sandbox/pkgs/framer-motion.js",
+      "bytes": 176672
+    },
+    "react-router-dom": {
+      "version": "6.30.6",
+      "file": "/sandbox/pkgs/react-router-dom.js",
+      "bytes": 87742
+    }
+  }
+}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { extractRequiredPackages } from '../../../services/compiler/codeExecutionService';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -78,4 +79,39 @@ function transpile(code: string) {
   assert.ok(errors.length > 0, 'Expected JSX syntax diagnostic error for mismatched tags');
 }
 
-console.log('ALL LOCAL REACT RUNTIME & JSX TESTS PASSED (6/6)');
+// Test 7: Manifest & third-party React ecosystem bundles (recharts, lucide-react, framer-motion, react-router-dom)
+{
+  const manifestPath = path.resolve('public/sandbox/manifest.json');
+  assert.ok(fs.existsSync(manifestPath), 'public/sandbox/manifest.json must exist');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+  for (const pkg of ['recharts', 'lucide-react', 'framer-motion', 'react-router-dom']) {
+    assert.ok(manifest.packages[pkg], `Manifest must include ${pkg}`);
+    const pkgPath = path.resolve('public' + manifest.packages[pkg].file);
+    assert.ok(fs.existsSync(pkgPath), `Bundle file for ${pkg} must exist`);
+    const content = fs.readFileSync(pkgPath, 'utf8');
+    assert.ok(content.includes('__RelearnModules'), `${pkg} bundle must register on __RelearnModules`);
+  }
+
+  // Test 8: Combined Recharts + Lucide dashboard transpilation & dependency extraction
+  const dashboardRes = transpile(`
+    import React, { useState, useMemo } from "react";
+    import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+    import { Activity, Users, TrendingUp, RefreshCw } from "lucide-react";
+    export default function App() {
+      const [mode, setMode] = useState("line");
+      return <div><Activity /><ResponsiveContainer><LineChart data={[]}><Line dataKey="v" /></LineChart></ResponsiveContainer></div>;
+    }
+  `);
+  assert.equal((dashboardRes.diagnostics || []).length, 0);
+  const extracted = extractRequiredPackages(dashboardRes.outputText);
+  assert.deepEqual(extracted.sort(), ['lucide-react', 'recharts']);
+
+  // Test 9: Missing package detection
+  const missingRes = transpile(`import { format } from "date-fns"; export default function App() { return <div>{format(new Date(), 'yyyy')}</div>; }`);
+  const missingExtracted = extractRequiredPackages(missingRes.outputText);
+  assert.deepEqual(missingExtracted, ['date-fns']);
+  assert.equal(Boolean(manifest.packages['date-fns']), false);
+}
+
+console.log('ALL LOCAL REACT RUNTIME & THIRD-PARTY PACKAGE TESTS PASSED (9/9)');

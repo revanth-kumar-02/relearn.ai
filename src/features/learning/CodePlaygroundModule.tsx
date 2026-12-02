@@ -31,7 +31,9 @@ import {
   executeCode,
   installPythonPackages,
   getLocalReactRuntime,
+  getLocalTailwindCss,
   transpileReactCode,
+  resolveReactDependencies,
 } from '../../services/compiler/codeExecutionService';
 import { detectProgrammingLanguage } from './languageDetector';
 import { ViewportToolbar } from './ViewportToolbar';
@@ -452,8 +454,9 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 
       if (activeLanguage === 'react') {
         try {
-          const [runtimeBundle, transpiled] = await Promise.all([
+          const [runtimeBundle, tailwindCss, transpiled] = await Promise.all([
             getLocalReactRuntime(),
+            getLocalTailwindCss(),
             transpileReactCode(code),
           ]);
 
@@ -474,7 +477,24 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
             return;
           }
 
-          setHtmlSrcDoc(buildReactSandboxDoc(runtimeBundle, transpiled.compiledJs));
+          const deps = await resolveReactDependencies(transpiled.compiledJs);
+          if (deps.error) {
+            setLogs((prev) => [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                type: 'error',
+                message: deps.error!,
+                timestamp: new Date().toLocaleTimeString(),
+              },
+            ]);
+            setHtmlSrcDoc(buildSandboxErrorDoc(deps.error));
+            setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
+            setIsRunning(false);
+            return;
+          }
+
+          setHtmlSrcDoc(buildReactSandboxDoc(runtimeBundle, transpiled.compiledJs, deps.bundles, tailwindCss));
         } catch (err: any) {
           const msg = err?.message || String(err);
           setLogs((prev) => [

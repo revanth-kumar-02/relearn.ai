@@ -436,6 +436,25 @@ export function installPythonPackages(
 
 let cachedReactRuntime: string | null = null;
 let reactRuntimeFetchPromise: Promise<string> | null = null;
+let cachedTailwindCss: string | null = null;
+let tailwindFetchPromise: Promise<string> | null = null;
+
+/**
+ * Fetches and caches the locally generated Tailwind utility CSS (/sandbox/tailwind.css).
+ */
+export async function getLocalTailwindCss(): Promise<string> {
+  if (cachedTailwindCss !== null) return cachedTailwindCss;
+  if (!tailwindFetchPromise) {
+    tailwindFetchPromise = fetch('/sandbox/tailwind.css')
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((css) => {
+        cachedTailwindCss = css;
+        return css;
+      })
+      .catch(() => '');
+  }
+  return tailwindFetchPromise;
+}
 
 /**
  * Fetches and caches the locally bundled React 19 + ReactDOM runtime (/sandbox/react-runtime.js).
@@ -518,4 +537,122 @@ export function transpileReactCode(
 
     activeWorker.postMessage({ type: 'transpile_react', code });
   });
+}
+
+export interface SandboxPackageManifest {
+  packages: Record<string, { version: string; file: string; bytes: number }>;
+}
+
+const CORE_REACT_IMPORTS = new Set([
+  'react',
+  'react-dom',
+  'react-dom/client',
+  'react/jsx-runtime',
+]);
+
+let cachedManifest: SandboxPackageManifest | null = null;
+let manifestFetchPromise: Promise<SandboxPackageManifest> | null = null;
+const cachedPackageBundles = new Map<string, string>();
+const inFlightPackageFetches = new Map<string, Promise<string>>();
+
+/**
+ * Extracts unique package names from TypeScript CommonJS `require("...")` calls.
+ */
+export function extractRequiredPackages(compiledJs: string): string[] {
+  const found = new Set<string>();
+  const re = /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(compiledJs)) !== null) {
+    const spec = match[1].trim();
+    if (!spec || CORE_REACT_IMPORTS.has(spec)) continue;
+    // Normalize subpath imports to package name (e.g. 'lucide-react/icons' -> 'lucide-react')
+    const pkgName = spec.startsWith('@')
+      ? spec.split('/').slice(0, 2).join('/')
+      : spec.split('/')[0];
+    if (!CORE_REACT_IMPORTS.has(pkgName)) {
+      found.add(pkgName);
+    }
+  }
+  return Array.from(found);
+}
+
+async function getSandboxManifest(): Promise<SandboxPackageManifest> {
+  if (cachedManifest) return cachedManifest;
+  if (!manifestFetchPromise) {
+    manifestFetchPromise = (async () => {
+      const res = await fetch('/sandbox/manifest.json');
+      if (!res.ok) {
+        throw new Error(`Failed to load sandbox package manifest (HTTP ${res.status})`);
+      }
+      const data = (await res.json()) as SandboxPackageManifest;
+      cachedManifest = data;
+      return data;
+    })().catch((err) => {
+      manifestFetchPromise = null;
+      throw err;
+    });
+  }
+  return manifestFetchPromise;
+}
+
+async function fetchPackageBundle(pkgName: string, fileUrl: string): Promise<string> {
+  const cached = cachedPackageBundles.get(pkgName);
+  if (cached) return cached;
+
+  const existing = inFlightPackageFetches.get(pkgName);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    const res = await fetch(fileUrl);
+    if (!res.ok) {
+      throw new Error(`Failed to load package "${pkgName}" (HTTP ${res.status})`);
+    }
+    const code = await res.text();
+    cachedPackageBundles.set(pkgName, code);
+    return code;
+  })().finally(() => {
+    inFlightPackageFetches.delete(pkgName);
+  });
+
+  inFlightPackageFetches.set(pkgName, promise);
+  return promise;
+}
+
+/**
+ * Resolves and caches all third-party npm packages imported by transpiled React code
+ * against the local /sandbox/manifest.json registry.
+ */
+export async function resolveReactDependencies(compiledJs: string): Promise<{
+  bundles: string[];
+  resolved: Array<{ name: string; version: string }>;
+  error?: string;
+}> {
+  const required = extractRequiredPackages(compiledJs);
+  if (required.length === 0) {
+    return { bundles: [], resolved: [] };
+  }
+
+  const manifest = await getSandboxManifest();
+  const availableList = Object.entries(manifest.packages || {})
+    .map(([name, info]) => `${name} (${info.version})`)
+    .join(', ');
+
+  const missing = required.filter((pkg) => !manifest.packages?.[pkg]);
+  if (missing.length > 0) {
+    return {
+      bundles: [],
+      resolved: [],
+      error: `Missing or unsupported package(s) in React sandbox: ${missing.map((m) => `"${m}"`).join(', ')}.\nAvailable packages: ${availableList || 'none'}.`,
+    };
+  }
+
+  const bundles = await Promise.all(
+    required.map((pkg) => fetchPackageBundle(pkg, manifest.packages[pkg].file))
+  );
+  const resolved = required.map((pkg) => ({
+    name: pkg,
+    version: manifest.packages[pkg].version,
+  }));
+
+  return { bundles, resolved };
 }

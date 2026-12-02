@@ -5,11 +5,32 @@
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const TS_LOCAL_URL = '/sandbox/ts-transpiler.js';
+const nativeFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
 let tsCompilerPromise: Promise<any> | null = null;
 
 async function getTypeScriptCompiler() {
+  if ((globalThis as any).ts) return (globalThis as any).ts;
   if (!tsCompilerPromise) {
-    tsCompilerPromise = import(/* @vite-ignore */ TS_LOCAL_URL).then((m) => m.default || m.ts || m);
+    tsCompilerPromise = (async () => {
+      if (!nativeFetch) {
+        throw new Error('Fetch API is unavailable in worker.');
+      }
+      const res = await nativeFetch(TS_LOCAL_URL);
+      if (!res.ok) {
+        throw new Error(`Failed to load TypeScript runtime (HTTP ${res.status})`);
+      }
+      const scriptText = await res.text();
+      // Execute the self-contained IIFE bundle once in worker scope to populate globalThis.ts
+      const init = new Function(scriptText);
+      init();
+      if (!(globalThis as any).ts) {
+        throw new Error('TypeScript runtime initialized without global ts object.');
+      }
+      return (globalThis as any).ts;
+    })().catch((err) => {
+      tsCompilerPromise = null;
+      throw err;
+    });
   }
   return tsCompilerPromise;
 }

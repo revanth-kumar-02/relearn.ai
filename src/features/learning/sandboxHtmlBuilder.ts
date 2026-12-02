@@ -82,11 +82,21 @@ export function buildSandboxErrorDoc(message: string): string {
   return `${HTML_CSP_META}<style>body{margin:0;font-family:monospace;padding:12px;background:#fef2f2;color:#b91c1c;white-space:pre-wrap;font-size:12px;}</style><div>${escaped}</div>`;
 }
 
-export function buildReactSandboxDoc(runtimeBundle: string, compiledJs: string): string {
+export function buildReactSandboxDoc(
+  runtimeBundle: string,
+  compiledJs: string,
+  packageBundles: string[] = [],
+  tailwindCss = ''
+): string {
   const safeRuntime = runtimeBundle.replace(/<\/script/gi, '<\\/script');
+  const safePackages = packageBundles
+    .map((pkgCode) => `<script>${pkgCode.replace(/<\/script/gi, '<\\/script')}</script>`)
+    .join('\n');
+  const safeCss = tailwindCss.replace(/<\/style/gi, '<\\/style');
   const safeCompiled = JSON.stringify(compiledJs).replace(/<\/script/gi, '<\\/script');
 
   return `${HTML_CSP_META}
+    <style>${safeCss}</style>
     <style>
       body { margin: 0; font-family: system-ui, -apple-system, sans-serif; }
       #__relearn_err { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; padding: 12px; margin: 12px; border-radius: 8px; font-family: monospace; font-size: 12px; white-space: pre-wrap; }
@@ -94,6 +104,7 @@ export function buildReactSandboxDoc(runtimeBundle: string, compiledJs: string):
     ${buildIframeBridgeScript()}
     <div id="root"></div>
     <script>${safeRuntime}</script>
+    ${safePackages}
     <script>
       (function() {
         function showErr(err) {
@@ -133,7 +144,10 @@ export function buildReactSandboxDoc(runtimeBundle: string, compiledJs: string):
             if (name === 'react') return React;
             if (name === 'react-dom' || name === 'react-dom/client') return ReactDOM;
             if (name === 'react/jsx-runtime') return window.__ReactJsxRuntime || React;
-            throw new Error('Unsupported import in React sandbox: ' + name);
+            if (window.__RelearnModules && window.__RelearnModules[name]) {
+              return window.__RelearnModules[name];
+            }
+            throw new Error('Missing package in React sandbox: "' + name + '"');
           };
 
           var compiledCode = ${safeCompiled};
