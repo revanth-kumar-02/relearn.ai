@@ -52,6 +52,7 @@ import {
 import { bundleHtmlProject } from './workspace/projectBundler';
 import { FileExplorerSidebar } from './workspace/FileExplorerSidebar';
 import { EditorTabsBar } from './workspace/EditorTabsBar';
+import { compileReactWorkspace } from './workspace/reactPipeline';
 import {
   VIEWPORT_PRESETS,
   getOrientedDimensions,
@@ -172,6 +173,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const [detectedNotice, setDetectedNotice] = useState<string | null>(null);
   const [suggestedLanguage, setSuggestedLanguage] = useState<PlaygroundLanguage | null>(null);
   const manualOverrideRef = useRef<boolean>(false);
+  const runSeqRef = useRef<number>(0);
 
   // Scoped Multi-File Workspace state (exclusively for HTML and React)
   const [htmlProject, setHtmlProject] = useState<ProjectWorkspaceState>(() =>
@@ -692,6 +694,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       }
     }
 
+    const runId = ++runSeqRef.current;
     setIsRunning(true);
     const startTime = performance.now();
     setLogs([]);
@@ -715,24 +718,37 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 
       if (activeLanguage === 'react') {
         try {
-          const projectFiles = reactProject.files;
-          const jsPaths = Object.keys(projectFiles).filter((p) => /\.(jsx|tsx|js|ts)$/.test(p));
-          const cssFiles: Record<string, string> = {};
-          const jsonFiles: Record<string, string> = {};
-          for (const [p, content] of Object.entries(projectFiles)) {
-            if (p.endsWith('.css')) cssFiles[p] = content;
-            else if (p.endsWith('.json')) jsonFiles[p] = content;
+          const result = await compileReactWorkspace({
+            projectId: user?.id ? `react-${user.id}` : 'react-sandbox',
+            files: reactProject.files,
+            entryPoint: reactProject.entryPoint,
+            transpileFn: (src, filePath) => transpileReactCode(src, filePath),
+            getRuntimeFn: getLocalReactRuntime,
+            getTailwindFn: getLocalTailwindCss,
+            resolveDepsFn: resolveReactDependencies,
+            buildDocFn: buildReactMultiFileSandboxDoc,
+          });
+
+          // Ignore stale run if a newer Run was triggered
+          if (runSeqRef.current !== runId) return;
+
+          console.debug('[ReactSandbox]', result.diagnostics);
+
+          if (result.diagnostics.circularImports.length > 0) {
+            const chains = result.diagnostics.circularImports.map((c) => c.join(' -> ')).join('; ');
+            setLogs((prev) => [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                type: 'warn',
+                message: `Circular relative import detected: ${chains}`,
+                timestamp: new Date().toLocaleTimeString(),
+              },
+            ]);
           }
 
-          const [runtimeBundle, tailwindCss, ...transpiledList] = await Promise.all([
-            getLocalReactRuntime(),
-            getLocalTailwindCss(),
-            ...jsPaths.map((p) => transpileReactCode(projectFiles[p], p).then((res) => ({ path: p, res }))),
-          ]);
-
-          const firstError = transpiledList.find((item) => item.res.error || !item.res.compiledJs);
-          if (firstError) {
-            const errMsg = firstError.res.error || `Failed to transpile ${firstError.path}.`;
+          if (result.error || !result.html) {
+            const errMsg = result.error || 'React compilation failed.';
             setLogs((prev) => [
               ...prev,
               {
@@ -748,46 +764,9 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
             return;
           }
 
-          const modules: Record<string, string> = {};
-          for (const item of transpiledList) {
-            modules[item.path] = item.res.compiledJs!;
-          }
-
-          const combinedCompiled = Object.values(modules).join('\n');
-          const deps = await resolveReactDependencies(combinedCompiled);
-          if (deps.error) {
-            setLogs((prev) => [
-              ...prev,
-              {
-                id: crypto.randomUUID(),
-                type: 'error',
-                message: deps.error!,
-                timestamp: new Date().toLocaleTimeString(),
-              },
-            ]);
-            setHtmlSrcDoc(buildSandboxErrorDoc(deps.error));
-            setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
-            setIsRunning(false);
-            return;
-          }
-
-          let entryPath = reactProject.entryPoint;
-          if (!modules[entryPath]) {
-            entryPath = jsPaths[0] || entryPath;
-          }
-
-          setHtmlSrcDoc(
-            buildReactMultiFileSandboxDoc(
-              runtimeBundle,
-              modules,
-              cssFiles,
-              jsonFiles,
-              entryPath,
-              deps.bundles,
-              tailwindCss
-            )
-          );
+          setHtmlSrcDoc(result.html);
         } catch (err: any) {
+          if (runSeqRef.current !== runId) return;
           const msg = err?.message || String(err);
           setLogs((prev) => [
             ...prev,

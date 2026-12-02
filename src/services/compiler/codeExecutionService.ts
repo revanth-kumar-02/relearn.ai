@@ -481,62 +481,116 @@ export async function getLocalReactRuntime(): Promise<string> {
   return reactRuntimeFetchPromise;
 }
 
+interface PendingTranspileRequest {
+  fileName: string;
+  cacheKey: string;
+  resolve: (result: { compiledJs?: string; error?: string }) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const MAX_TRANSPILE_CACHE_ENTRIES = 200;
+const transpileCache = new Map<string, { compiledJs?: string; error?: string }>();
+const pendingTranspileRequests = new Map<string, PendingTranspileRequest>();
+let transpileRequestSeq = 0;
+
+function getOrCreateReactTranspilerWorker(): Worker {
+  const existing = cachedWorkers.get('react-transpiler');
+  if (existing) return existing;
+
+  const worker = new Worker(new URL('../../workers/jsSandbox.worker.ts', import.meta.url), {
+    type: 'module',
+  });
+
+  worker.onmessage = (
+    event: MessageEvent<{
+      type?: string;
+      requestId?: string;
+      fileName?: string;
+      compiledJs?: string;
+      error?: string;
+    }>
+  ) => {
+    if (event.data?.type !== 'transpile_result') return;
+    const reqId = event.data.requestId;
+    if (!reqId) return;
+
+    const pending = pendingTranspileRequests.get(reqId);
+    if (!pending) return;
+
+    clearTimeout(pending.timer);
+    pendingTranspileRequests.delete(reqId);
+
+    const result = { compiledJs: event.data.compiledJs, error: event.data.error };
+    if (result.compiledJs && !result.error) {
+      if (transpileCache.size >= MAX_TRANSPILE_CACHE_ENTRIES) {
+        const oldestKey = transpileCache.keys().next().value;
+        if (oldestKey !== undefined) transpileCache.delete(oldestKey);
+      }
+      transpileCache.set(pending.cacheKey, result);
+    }
+    pending.resolve(result);
+  };
+
+  worker.onerror = (err: ErrorEvent) => {
+    const errMsg = `JSX Transpiler Worker Error: ${err.message || 'Unknown error'}`;
+    for (const [reqId, pending] of pendingTranspileRequests.entries()) {
+      clearTimeout(pending.timer);
+      pendingTranspileRequests.delete(reqId);
+      pending.resolve({ error: `${pending.fileName}: ${errMsg}` });
+    }
+    worker.terminate();
+    cachedWorkers.delete('react-transpiler');
+  };
+
+  cachedWorkers.set('react-transpiler', worker);
+  return worker;
+}
+
 /**
- * Transpiles React JSX/TSX locally inside the Web Worker using the bundled TypeScript compiler.
+ * Transpiles React JSX/TSX locally inside a dedicated, request-multiplexed Web Worker.
+ * Concurrent calls for multi-file projects are routed by requestId and cached by file+source.
  */
 export function transpileReactCode(
   code: string,
   fileName = 'App.tsx',
   timeoutMs = 15000
 ): Promise<{ compiledJs?: string; error?: string }> {
+  const cacheKey = `${fileName}\0${code}`;
+  const cached = transpileCache.get(cacheKey);
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+
   if (typeof window === 'undefined' || typeof Worker === 'undefined') {
     return Promise.resolve({ error: 'Web Workers are unavailable in this environment.' });
   }
 
   return new Promise((resolve) => {
-    const existingWorker = cachedWorkers.get('js');
-    const activeWorker: Worker =
-      existingWorker ||
-      new Worker(new URL('../../workers/jsSandbox.worker.ts', import.meta.url), { type: 'module' });
-    if (!existingWorker) {
-      cachedWorkers.set('js', activeWorker);
-    }
-
-    let settled = false;
-    const cleanup = (terminate: boolean) => {
-      activeWorker.onmessage = null;
-      activeWorker.onerror = null;
-      if (terminate) {
-        activeWorker.terminate();
-        cachedWorkers.delete('js');
-      }
-    };
+    const worker = getOrCreateReactTranspilerWorker();
+    const requestId = `tr_${++transpileRequestSeq}`;
 
     const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup(true);
-      resolve({ error: `JSX transpilation timed out after ${timeoutMs / 1000}s.` });
+      const pending = pendingTranspileRequests.get(requestId);
+      if (!pending) return;
+      pendingTranspileRequests.delete(requestId);
+      // If no other requests remain, reset the worker in case the compiler actually hung.
+      if (pendingTranspileRequests.size === 0) {
+        worker.terminate();
+        cachedWorkers.delete('react-transpiler');
+      }
+      pending.resolve({
+        error: `JSX transpilation timed out after ${timeoutMs / 1000}s for "${fileName}".`,
+      });
     }, timeoutMs);
 
-    activeWorker.onmessage = (event: MessageEvent<{ type?: string; fileName?: string; compiledJs?: string; error?: string }>) => {
-      if (event.data?.type !== 'transpile_result') return;
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      cleanup(false);
-      resolve({ compiledJs: event.data.compiledJs, error: event.data.error });
-    };
+    pendingTranspileRequests.set(requestId, {
+      fileName,
+      cacheKey,
+      resolve,
+      timer,
+    });
 
-    activeWorker.onerror = (err: ErrorEvent) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      cleanup(true);
-      resolve({ error: `JSX Transpiler Worker Error: ${err.message || 'Unknown error'}` });
-    };
-
-    activeWorker.postMessage({ type: 'transpile_react', code, fileName });
+    worker.postMessage({ type: 'transpile_react', requestId, code, fileName });
   });
 }
 
@@ -623,7 +677,10 @@ async function fetchPackageBundle(pkgName: string, fileUrl: string): Promise<str
  * Resolves and caches all third-party npm packages imported by transpiled React code
  * against the local /sandbox/manifest.json registry.
  */
-export async function resolveReactDependencies(compiledJs: string): Promise<{
+export async function resolveReactDependencies(
+  compiledJs: string,
+  timeoutMs = 15000
+): Promise<{
   bundles: string[];
   resolved: Array<{ name: string; version: string }>;
   error?: string;
@@ -633,27 +690,44 @@ export async function resolveReactDependencies(compiledJs: string): Promise<{
     return { bundles: [], resolved: [] };
   }
 
-  const manifest = await getSandboxManifest();
-  const availableList = Object.entries(manifest.packages || {})
-    .map(([name, info]) => `${name} (${info.version})`)
-    .join(', ');
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error(`Dependency resolution timed out after ${timeoutMs / 1000}s.`)), timeoutMs)
+  );
 
-  const missing = required.filter((pkg) => !manifest.packages?.[pkg]);
-  if (missing.length > 0) {
+  try {
+    return await Promise.race([
+      (async () => {
+        const manifest = await getSandboxManifest();
+        const availableList = Object.entries(manifest.packages || {})
+          .map(([name, info]) => `${name} (${info.version})`)
+          .join(', ');
+
+        const missing = required.filter((pkg) => !manifest.packages?.[pkg]);
+        if (missing.length > 0) {
+          return {
+            bundles: [],
+            resolved: [],
+            error: `Missing or unsupported package(s) in React sandbox: ${missing.map((m) => `"${m}"`).join(', ')}.\nAvailable packages: ${availableList || 'none'}.`,
+          };
+        }
+
+        const bundles = await Promise.all(
+          required.map((pkg) => fetchPackageBundle(pkg, manifest.packages[pkg].file))
+        );
+        const resolved = required.map((pkg) => ({
+          name: pkg,
+          version: manifest.packages[pkg].version,
+        }));
+
+        return { bundles, resolved };
+      })(),
+      timeoutPromise,
+    ]);
+  } catch (err: any) {
     return {
       bundles: [],
       resolved: [],
-      error: `Missing or unsupported package(s) in React sandbox: ${missing.map((m) => `"${m}"`).join(', ')}.\nAvailable packages: ${availableList || 'none'}.`,
+      error: err?.message || 'Dependency resolution failed.',
     };
   }
-
-  const bundles = await Promise.all(
-    required.map((pkg) => fetchPackageBundle(pkg, manifest.packages[pkg].file))
-  );
-  const resolved = required.map((pkg) => ({
-    name: pkg,
-    version: manifest.packages[pkg].version,
-  }));
-
-  return { bundles, resolved };
 }

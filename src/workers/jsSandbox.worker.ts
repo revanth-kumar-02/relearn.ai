@@ -70,8 +70,8 @@ function truncateOutput(text: string): string {
   return text.slice(0, MAX_OUTPUT_BYTES) + '\n[Output truncated at 64 KB]';
 }
 
-self.onmessage = async (event: MessageEvent<{ type?: string; code: string; fileName?: string; isTypeScript?: boolean }>) => {
-  const { type, code, fileName = 'App.tsx', isTypeScript = false } = event.data;
+self.onmessage = async (event: MessageEvent<{ type?: string; requestId?: string; code: string; fileName?: string; isTypeScript?: boolean }>) => {
+  const { type, requestId, code, fileName = 'App.tsx', isTypeScript = false } = event.data;
 
   if (type === 'transpile_react') {
     try {
@@ -107,14 +107,14 @@ self.onmessage = async (event: MessageEvent<{ type?: string; code: string; fileN
             return `${fileName}: ${msg}`;
           })
           .join('\n');
-        self.postMessage({ type: 'transpile_result', fileName, error: formatted });
+        self.postMessage({ type: 'transpile_result', requestId, fileName, error: formatted });
         return;
       }
 
-      self.postMessage({ type: 'transpile_result', fileName, compiledJs: result.outputText });
+      self.postMessage({ type: 'transpile_result', requestId, fileName, compiledJs: result.outputText });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      self.postMessage({ type: 'transpile_result', fileName, error: `${fileName} Transpiler Error: ${message}` });
+      self.postMessage({ type: 'transpile_result', requestId, fileName, error: `${fileName} Transpiler Error: ${message}` });
     }
     return;
   }
