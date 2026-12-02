@@ -27,8 +27,19 @@ import { sanitizeInput } from '../../utils/sanitize';
 import { useAuth } from '../../contexts/AuthContext';
 import { addActivity } from '../../services/api/dataService';
 import { triggerHaptic } from '../../utils/haptics';
-import { executeCode, installPythonPackages } from '../../services/compiler/codeExecutionService';
+import {
+  executeCode,
+  installPythonPackages,
+  getLocalReactRuntime,
+  transpileReactCode,
+} from '../../services/compiler/codeExecutionService';
+import { detectProgrammingLanguage } from './languageDetector';
 import { ViewportToolbar } from './ViewportToolbar';
+import {
+  buildHtmlSandboxDoc,
+  buildReactSandboxDoc,
+  buildSandboxErrorDoc,
+} from './sandboxHtmlBuilder';
 import {
   VIEWPORT_PRESETS,
   getOrientedDimensions,
@@ -38,7 +49,49 @@ import {
   type ViewportDiagnostics,
 } from './viewportPresets';
 
-export type PlaygroundLanguage = 'javascript' | 'html' | 'python' | 'sql' | 'rust' | 'cpp';
+export type PlaygroundLanguage =
+  | 'javascript'
+  | 'typescript'
+  | 'react'
+  | 'html'
+  | 'python'
+  | 'sql'
+  | 'c'
+  | 'cpp'
+  | 'java'
+  | 'go'
+  | 'rust';
+
+const LANGUAGE_META: Record<PlaygroundLanguage, { label: string; runtimeLabel: string; placeholder: string }> = {
+  javascript: { label: 'JS', runtimeLabel: 'JavaScript (Web Worker)', placeholder: '// Write JavaScript code here...' },
+  typescript: { label: 'TS', runtimeLabel: 'TypeScript 5 (Web Worker)', placeholder: '// Write TypeScript code here...' },
+  react: { label: 'React', runtimeLabel: 'React 19 (JSX/TSX Preview)', placeholder: '// Write React JSX/TSX (export default function App() { ... })' },
+  html: { label: 'HTML', runtimeLabel: 'HTML / CSS / JS Sandbox', placeholder: '<!-- Write HTML/CSS/JS here... -->' },
+  python: { label: 'Python', runtimeLabel: 'Python 3 (Pyodide WASM)', placeholder: '# Write Python 3 code here...' },
+  sql: { label: 'SQL', runtimeLabel: 'SQLite-WASM', placeholder: '-- Write SQL queries here...' },
+  c: { label: 'C', runtimeLabel: 'C (GCC)', placeholder: '// Write C code here...' },
+  cpp: { label: 'C++', runtimeLabel: 'C++20 (GCC)', placeholder: '// Write C++ code here...' },
+  java: { label: 'Java', runtimeLabel: 'Java (OpenJDK)', placeholder: '// Write Java code here...' },
+  go: { label: 'Go', runtimeLabel: 'Go', placeholder: '// Write Go code here...' },
+  rust: { label: 'Rust', runtimeLabel: 'Rust (rustc)', placeholder: '// Write Rust code here...' },
+};
+
+const PLAYGROUND_LANGUAGES = Object.keys(LANGUAGE_META) as PlaygroundLanguage[];
+
+const PYTHON_QUICK_PACKAGES = [
+  'numpy',
+  'pandas',
+  'matplotlib',
+  'seaborn',
+  'scipy',
+  'sympy',
+  'scikit-learn',
+  'networkx',
+  'beautifulsoup4',
+  'pillow',
+  'pydantic',
+  'pytest',
+] as const;
 
 interface ConsoleLog {
   id: string;
@@ -58,11 +111,16 @@ interface CodePlaygroundProps {
 
 const DEFAULT_SNIPPETS: Record<PlaygroundLanguage, string> = {
   javascript: '',
+  typescript: '',
+  react: '',
   html: '',
   python: '',
   sql: '',
+  c: '',
+  cpp: '',
+  java: '',
+  go: '',
   rust: '',
-  cpp: ''
 };
 
 export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
@@ -91,6 +149,12 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const [isInstallingPyPkg, setIsInstallingPyPkg] = useState<boolean>(false);
   const [pyInstallStatus, setPyInstallStatus] = useState<string | null>(null);
 
+  // Automatic language detection state
+  const [autoDetect, setAutoDetect] = useState<boolean>(true);
+  const [detectedNotice, setDetectedNotice] = useState<string | null>(null);
+  const [suggestedLanguage, setSuggestedLanguage] = useState<PlaygroundLanguage | null>(null);
+  const manualOverrideRef = useRef<boolean>(false);
+
   // AI Assistant states
   const [showAiMenu, setShowAiMenu] = useState(false);
   const [aiPromptType, setAiPromptType] = useState<'explain' | 'debug' | 'optimize' | 'tests' | null>(null);
@@ -101,7 +165,8 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
   const previewStageRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const isHtmlPreviewFullscreen = isFullscreen && language === 'html' && activeTab === 'preview';
+  const isPreviewLanguage = language === 'html' || language === 'react';
+  const isHtmlPreviewFullscreen = isFullscreen && isPreviewLanguage && activeTab === 'preview';
 
   // Responsive Viewport Testing state (scoped to HTML preview)
   const [vpCategory, setVpCategory] = useState<ViewportCategory>('responsive');
@@ -199,19 +264,64 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   useEffect(() => {
     if (initialLanguage) {
       setLanguage(initialLanguage);
-      if (initialLanguage === 'html') {
+      if (initialLanguage === 'html' || initialLanguage === 'react') {
         setActiveTab('preview');
       }
     }
   }, [initialLanguage]);
 
+  const applyDetectedLanguage = (nextLang: PlaygroundLanguage, fromSuggestion = false) => {
+    setLanguage(nextLang);
+    setActiveTab(nextLang === 'html' || nextLang === 'react' ? 'preview' : 'console');
+    setSuggestedLanguage(null);
+    if (!fromSuggestion) {
+      const label = (l: PlaygroundLanguage) =>
+        l === 'javascript' ? 'JS' : l === 'rust' ? 'Rust' : l === 'cpp' ? 'C++' : l.toUpperCase();
+      setDetectedNotice(`Auto-switched: ${label(language)} → ${label(nextLang)}`);
+    } else {
+      setDetectedNotice(null);
+    }
+  };
+
+  // Auto-dismiss detection notice after 4 seconds
+  useEffect(() => {
+    if (!detectedNotice) return;
+    const t = setTimeout(() => setDetectedNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [detectedNotice]);
+
+  // Debounced confidence-based language detection (never clears or executes user code)
+  useEffect(() => {
+    if (!autoDetect || manualOverrideRef.current) return;
+    if (!code.trim()) {
+      setSuggestedLanguage(null);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      const result = detectProgrammingLanguage(code, language);
+      if (result.shouldSwitch && result.language) {
+        applyDetectedLanguage(result.language);
+      } else if (result.suggestion) {
+        setSuggestedLanguage(result.suggestion);
+      } else {
+        setSuggestedLanguage(null);
+      }
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [code, autoDetect, language]);
+
   const handleLanguageChange = (newLang: PlaygroundLanguage) => {
     triggerHaptic('light');
+    manualOverrideRef.current = true;
+    setSuggestedLanguage(null);
+    setDetectedNotice(null);
     setLanguage(newLang);
     setCode(DEFAULT_SNIPPETS[newLang]);
     setLogs([]);
     setSqlResult(null);
-    if (newLang === 'html') {
+    if (newLang === 'html' || newLang === 'react') {
       setActiveTab('preview');
     } else {
       setActiveTab('console');
@@ -221,6 +331,11 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 
   const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
+    if (!val.trim()) {
+      manualOverrideRef.current = false;
+      setSuggestedLanguage(null);
+      setDetectedNotice(null);
+    }
     setCode(val);
     if (onCodeChange) onCodeChange(val);
   };
@@ -303,6 +418,17 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const runCode = async () => {
     if (isRunning) return;
     triggerHaptic('medium');
+
+    // If user pastes and clicks Run before the 350ms debounce fires, run detection synchronously
+    let activeLanguage = language;
+    if (autoDetect && !manualOverrideRef.current && code.trim()) {
+      const detected = detectProgrammingLanguage(code, language);
+      if (detected.shouldSwitch && detected.language) {
+        activeLanguage = detected.language;
+        applyDetectedLanguage(detected.language);
+      }
+    }
+
     setIsRunning(true);
     const startTime = performance.now();
     setLogs([]);
@@ -320,88 +446,62 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       return;
     }
 
-    // HTML Rendering in sandboxed client iframe (opaque origin + strict CSP)
-    if (language === 'html') {
+    // HTML & React Rendering in sandboxed client iframe (opaque origin + strict CSP)
+    if (activeLanguage === 'html' || activeLanguage === 'react') {
       setActiveTab('preview');
-      const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https:; font-src https: data:; script-src 'unsafe-inline'; img-src https: data: blob:; connect-src 'none';">`;
-      const consoleBridge = `
-        <script>
-          const _log = console.log;
-          const _error = console.error;
-          const _warn = console.warn;
-          console.log = function(...args) {
-            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'log', message: args.join(' ') }, '*');
-            _log.apply(console, args);
-          };
-          console.error = function(...args) {
-            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: args.join(' ') }, '*');
-            _error.apply(console, args);
-          };
-          console.warn = function(...args) {
-            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'warn', message: args.join(' ') }, '*');
-            _warn.apply(console, args);
-          };
-          window.onerror = function(msg, url, line) {
-            window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: msg + ' (Line: ' + line + ')' }, '*');
-          };
-          (function() {
-            var rafId = null;
-            function reportMetrics() {
-              if (rafId) cancelAnimationFrame(rafId);
-              rafId = requestAnimationFrame(function() {
-                var vw = window.innerWidth;
-                var vh = window.innerHeight;
-                var doc = document.documentElement;
-                var sw = doc ? doc.scrollWidth : vw;
-                var sh = doc ? doc.scrollHeight : vh;
-                var hasOverflow = sw > vw + 1;
-                var overflowing = [];
-                if (hasOverflow && document.body) {
-                  var nodes = document.body.querySelectorAll('*');
-                  var limit = Math.min(nodes.length, 1500);
-                  for (var i = 0; i < limit && overflowing.length < 5; i++) {
-                    var el = nodes[i];
-                    var r = el.getBoundingClientRect();
-                    if (r.width > 0 && r.right > vw + 1) {
-                      var tag = el.tagName.toLowerCase();
-                      var cls = typeof el.className === 'string' && el.className.trim()
-                        ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.')
-                        : '';
-                      overflowing.push(tag + (el.id ? '#' + el.id : cls));
-                    }
-                  }
-                }
-                window.parent.postMessage({
-                  type: 'VIEWPORT_METRICS',
-                  viewportWidth: vw,
-                  viewportHeight: vh,
-                  scrollWidth: sw,
-                  scrollHeight: sh,
-                  hasOverflow: hasOverflow,
-                  overflowingSelectors: overflowing
-                }, '*');
-              });
-            }
-            window.addEventListener('load', reportMetrics);
-            window.addEventListener('resize', reportMetrics);
-            if (typeof ResizeObserver !== 'undefined' && document.documentElement) {
-              new ResizeObserver(reportMetrics).observe(document.documentElement);
-            }
-          })();
-        </script>
-      `;
-      setHtmlSrcDoc(`${cspMeta}${consoleBridge}${code}`);
+
+      if (activeLanguage === 'react') {
+        try {
+          const [runtimeBundle, transpiled] = await Promise.all([
+            getLocalReactRuntime(),
+            transpileReactCode(code),
+          ]);
+
+          if (transpiled.error || !transpiled.compiledJs) {
+            const errMsg = transpiled.error || 'Failed to transpile React JSX/TSX.';
+            setLogs((prev) => [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                type: 'error',
+                message: errMsg,
+                timestamp: new Date().toLocaleTimeString(),
+              },
+            ]);
+            setHtmlSrcDoc(buildSandboxErrorDoc(errMsg));
+            setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
+            setIsRunning(false);
+            return;
+          }
+
+          setHtmlSrcDoc(buildReactSandboxDoc(runtimeBundle, transpiled.compiledJs));
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          setLogs((prev) => [
+            ...prev,
+            {
+              id: crypto.randomUUID(),
+              type: 'error',
+              message: `React Runtime Error: ${msg}`,
+              timestamp: new Date().toLocaleTimeString(),
+            },
+          ]);
+          setHtmlSrcDoc(buildSandboxErrorDoc(msg));
+        }
+      } else {
+        setHtmlSrcDoc(buildHtmlSandboxDoc(code));
+      }
       setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       setIsRunning(false);
       return;
     }
 
-    // JavaScript isolated Web Worker execution (no DOM/localStorage/network, 5s timeout)
-    if (language === 'javascript') {
+    // JavaScript / TypeScript isolated Web Worker execution
+    if (activeLanguage === 'javascript' || activeLanguage === 'typescript') {
       setActiveTab('console');
       const newLogs: ConsoleLog[] = [];
       try {
-        const result = await executeCode({ language: 'javascript', code });
+        const result = await executeCode({ language: activeLanguage, code });
         if (result.stdout) {
           for (const l of result.stdout.split('\n')) {
             if (l.trim()) {
@@ -462,7 +562,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     }
 
     // SQL Relational Engine (SQLite-WASM in Web Worker)
-    if (language === 'sql') {
+    if (activeLanguage === 'sql') {
       setActiveTab('console');
       const newLogs: ConsoleLog[] = [
         {
@@ -516,10 +616,17 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       return;
     }
 
-    // Python, Rust, C++ (Real Sandboxed / Server Execution)
-    if (language === 'python' || language === 'rust' || language === 'cpp') {
+    // Python (Pyodide WASM) & Compiled Languages (C, C++, Java, Go, Rust via /api/code-runner)
+    if (
+      activeLanguage === 'python' ||
+      activeLanguage === 'c' ||
+      activeLanguage === 'cpp' ||
+      activeLanguage === 'java' ||
+      activeLanguage === 'go' ||
+      activeLanguage === 'rust'
+    ) {
       setActiveTab('console');
-      const langLabel = language === 'python' ? 'Python 3' : language === 'rust' ? 'Rust (rustc)' : 'C++20 (GCC)';
+      const langLabel = LANGUAGE_META[activeLanguage].runtimeLabel;
       const newLogs: ConsoleLog[] = [
         {
           id: crypto.randomUUID(),
@@ -532,7 +639,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 
       try {
         const result = await executeCode({
-          language,
+          language: activeLanguage,
           code,
         });
 
@@ -724,21 +831,62 @@ ${code.slice(0, 4000)}
         </div>
       ) : (
       <div className="flex flex-wrap items-center justify-between px-3 sm:px-4 py-2.5 bg-stone-950 border-b border-stone-800/80 gap-2 flex-shrink-0">
-        {/* Languages */}
-        <div className="flex items-center gap-1 bg-stone-900/80 p-0.5 rounded-lg border border-stone-800/80">
-          {(['javascript', 'html', 'python', 'sql', 'rust', 'cpp'] as PlaygroundLanguage[]).map(lang => (
+        {/* Languages + Auto Detect */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 bg-stone-900/80 p-0.5 rounded-lg border border-stone-800/80">
+            {PLAYGROUND_LANGUAGES.map(lang => (
+              <button
+                key={lang}
+                onClick={() => handleLanguageChange(lang)}
+                className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold transition-all ${
+                  language === lang
+                    ? 'bg-primary text-white shadow-sm'
+                    : 'text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                {LANGUAGE_META[lang].label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !autoDetect;
+              setAutoDetect(next);
+              if (next) {
+                manualOverrideRef.current = false;
+              } else {
+                setSuggestedLanguage(null);
+                setDetectedNotice(null);
+              }
+            }}
+            title={autoDetect ? 'Auto Detect is ON (click to disable)' : 'Auto Detect is OFF (click to enable)'}
+            aria-pressed={autoDetect}
+            className={`px-2 py-1 rounded-md border text-[10px] font-mono font-semibold transition-colors ${
+              autoDetect
+                ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300'
+                : 'bg-stone-900 border-stone-800 text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            Auto Detect: {autoDetect ? 'ON' : 'OFF'}
+          </button>
+
+          {detectedNotice && (
+            <span className="px-2 py-0.5 rounded bg-sky-950/60 border border-sky-700/50 text-sky-300 text-[10px] font-mono">
+              {detectedNotice}
+            </span>
+          )}
+
+          {!detectedNotice && suggestedLanguage && (
             <button
-              key={lang}
-              onClick={() => handleLanguageChange(lang)}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition-all ${
-                language === lang
-                  ? 'bg-primary text-white shadow-sm'
-                  : 'text-stone-400 hover:text-stone-200'
-              }`}
+              type="button"
+              onClick={() => applyDetectedLanguage(suggestedLanguage, true)}
+              className="px-2 py-0.5 rounded bg-amber-950/60 border border-amber-700/50 text-amber-300 hover:text-white text-[10px] font-mono transition-colors"
             >
-              {lang === 'javascript' ? 'JS' : lang === 'rust' ? 'Rust' : lang === 'cpp' ? 'C++' : lang.toUpperCase()}
+              Switch to {suggestedLanguage === 'javascript' ? 'JS' : suggestedLanguage.toUpperCase()}?
             </button>
-          ))}
+          )}
         </div>
 
         {/* Primary Actions */}
@@ -829,7 +977,7 @@ ${code.slice(0, 4000)}
             </button>
             <button
               onClick={() => {
-                if (language === 'html' && !isFullscreen) {
+                if (isPreviewLanguage && !isFullscreen) {
                   setActiveTab('preview');
                 }
                 setIsFullscreen(!isFullscreen);
@@ -838,14 +986,14 @@ ${code.slice(0, 4000)}
               title={
                 isFullscreen
                   ? 'Exit Fullscreen (Esc)'
-                  : language === 'html'
+                  : isPreviewLanguage
                   ? 'Full-Screen Preview'
                   : 'Fullscreen'
               }
               aria-label={
                 isFullscreen
                   ? 'Exit Fullscreen'
-                  : language === 'html'
+                  : isPreviewLanguage
                   ? 'Full-Screen Preview'
                   : 'Fullscreen'
               }
@@ -879,7 +1027,7 @@ ${code.slice(0, 4000)}
             <div className="px-2.5 py-1.5 bg-stone-950/90 border-b border-stone-800/60 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono flex-shrink-0">
               <div className="flex flex-wrap items-center gap-1">
                 <span className="text-stone-400 font-semibold mr-0.5">Packages:</span>
-                {(['numpy', 'pandas', 'matplotlib', 'seaborn', 'sympy', 'scikit-learn'] as const).map((pkg) => {
+                {PYTHON_QUICK_PACKAGES.map((pkg) => {
                   const isInstalled = installedPyPackages.some(
                     (p) => p.toLowerCase() === pkg || (pkg === 'scikit-learn' && p.toLowerCase() === 'scikit_learn')
                   );
@@ -953,19 +1101,7 @@ ${code.slice(0, 4000)}
               spellCheck={false}
               rows={Math.max(lineCount, 20)}
               className="flex-1 p-3 bg-transparent text-stone-100 resize-none outline-none leading-6 font-mono selection:bg-primary/30 w-full overflow-x-auto overflow-y-hidden whitespace-pre tab-2 min-h-full"
-              placeholder={
-                language === 'html'
-                  ? '<!-- Write HTML/CSS/JS here... -->'
-                  : language === 'python'
-                  ? '# Write Python 3 code here...'
-                  : language === 'sql'
-                  ? '-- Write SQL queries here...'
-                  : language === 'rust'
-                  ? '// Write Rust code here...'
-                  : language === 'cpp'
-                  ? '// Write C++ code here...'
-                  : '// Write JavaScript code here...'
-              }
+              placeholder={LANGUAGE_META[language].placeholder}
             />
           </div>
         </div>
@@ -989,7 +1125,7 @@ ${code.slice(0, 4000)}
                 {logs.length > 0 && <span className="text-[10px] text-stone-400">({logs.length})</span>}
               </button>
 
-              {language === 'html' && (
+              {isPreviewLanguage && (
                 <button
                   onClick={() => setActiveTab('preview')}
                   className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition-colors ${
@@ -1023,7 +1159,7 @@ ${code.slice(0, 4000)}
                   <Trash2 size={12} />
                 </button>
               )}
-              {language === 'html' && activeTab === 'preview' && (
+              {isPreviewLanguage && activeTab === 'preview' && (
                 <button
                   onClick={() => setIsFullscreen(true)}
                   className="flex items-center gap-1 px-2 py-0.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 text-[10px] font-mono transition-colors"
@@ -1039,7 +1175,7 @@ ${code.slice(0, 4000)}
           )}
 
           {/* Responsive Viewport Testing Toolbar (works in both Split & Full-Screen Preview) */}
-          {language === 'html' && activeTab === 'preview' && (
+          {isPreviewLanguage && activeTab === 'preview' && (
             <ViewportToolbar
               category={vpCategory}
               presetId={vpPresetId}
@@ -1062,7 +1198,7 @@ ${code.slice(0, 4000)}
           <div
             ref={previewStageRef}
             className={`flex-1 min-h-0 font-mono text-xs leading-relaxed ${
-              activeTab === 'preview' && language === 'html'
+              activeTab === 'preview' && isPreviewLanguage
                 ? vpCategory === 'responsive'
                   ? isHtmlPreviewFullscreen
                     ? 'p-0 overflow-hidden'
@@ -1071,7 +1207,7 @@ ${code.slice(0, 4000)}
                 : 'overflow-auto p-3'
             }`}
           >
-            {activeTab === 'preview' && language === 'html' ? (
+            {activeTab === 'preview' && isPreviewLanguage ? (
               vpCategory === 'responsive' ? (
                 <iframe
                   ref={previewFrameRef}

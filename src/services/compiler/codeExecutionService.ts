@@ -77,6 +77,9 @@ export function normalizeExecutionLanguage(lang: string): { language: string; ve
     case 'c++':
     case 'cplusplus':
       return { language: 'cpp', version: '10.2.0', defaultFilename: 'main.cpp' };
+    case 'c':
+    case 'gcc':
+      return { language: 'c', version: '10.2.0', defaultFilename: 'main.c' };
     case 'javascript':
     case 'js':
     case 'node':
@@ -127,14 +130,14 @@ export async function executeCode(request: ExecutionRequest): Promise<ExecutionR
 
   // Fast-path: Isolated browser Web Workers (zero server cost, no credit card required)
   if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
-    if (language === 'javascript') {
+    if (language === 'javascript' || language === 'typescript') {
       return executeInWorker(
         'js',
         () => new Worker(new URL('../../workers/jsSandbox.worker.ts', import.meta.url), { type: 'module' }),
-        { code: files[0]?.content || '' },
-        request.runTimeoutMs || 5000,
+        { code: files[0]?.content || '', isTypeScript: language === 'typescript' },
+        request.runTimeoutMs || (language === 'typescript' ? 10000 : 5000),
         startTime,
-        false
+        language === 'typescript'
       );
     }
 
@@ -428,5 +431,91 @@ export function installPythonPackages(
     };
 
     worker.postMessage({ type: 'install', packages });
+  });
+}
+
+let cachedReactRuntime: string | null = null;
+let reactRuntimeFetchPromise: Promise<string> | null = null;
+
+/**
+ * Fetches and caches the locally bundled React 19 + ReactDOM runtime (/sandbox/react-runtime.js).
+ */
+export async function getLocalReactRuntime(): Promise<string> {
+  if (cachedReactRuntime) return cachedReactRuntime;
+  if (!reactRuntimeFetchPromise) {
+    reactRuntimeFetchPromise = (async () => {
+      const res = await fetch('/sandbox/react-runtime.js');
+      if (!res.ok) {
+        throw new Error(`Failed to load local React runtime (HTTP ${res.status})`);
+      }
+      const text = await res.text();
+      if (!text || text.length < 1000) {
+        throw new Error('Local React runtime bundle is empty or corrupted.');
+      }
+      cachedReactRuntime = text;
+      return text;
+    })().catch((err) => {
+      reactRuntimeFetchPromise = null;
+      throw err;
+    });
+  }
+  return reactRuntimeFetchPromise;
+}
+
+/**
+ * Transpiles React JSX/TSX locally inside the Web Worker using the bundled TypeScript compiler.
+ */
+export function transpileReactCode(
+  code: string,
+  timeoutMs = 15000
+): Promise<{ compiledJs?: string; error?: string }> {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') {
+    return Promise.resolve({ error: 'Web Workers are unavailable in this environment.' });
+  }
+
+  return new Promise((resolve) => {
+    const existingWorker = cachedWorkers.get('js');
+    const activeWorker: Worker =
+      existingWorker ||
+      new Worker(new URL('../../workers/jsSandbox.worker.ts', import.meta.url), { type: 'module' });
+    if (!existingWorker) {
+      cachedWorkers.set('js', activeWorker);
+    }
+
+    let settled = false;
+    const cleanup = (terminate: boolean) => {
+      activeWorker.onmessage = null;
+      activeWorker.onerror = null;
+      if (terminate) {
+        activeWorker.terminate();
+        cachedWorkers.delete('js');
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup(true);
+      resolve({ error: `JSX transpilation timed out after ${timeoutMs / 1000}s.` });
+    }, timeoutMs);
+
+    activeWorker.onmessage = (event: MessageEvent<{ type?: string; compiledJs?: string; error?: string }>) => {
+      if (event.data?.type !== 'transpile_result') return;
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup(false);
+      resolve({ compiledJs: event.data.compiledJs, error: event.data.error });
+    };
+
+    activeWorker.onerror = (err: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup(true);
+      resolve({ error: `JSX Transpiler Worker Error: ${err.message || 'Unknown error'}` });
+    };
+
+    activeWorker.postMessage({ type: 'transpile_react', code });
   });
 }

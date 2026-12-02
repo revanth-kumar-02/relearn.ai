@@ -4,6 +4,15 @@
  */
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
+const TS_LOCAL_URL = '/sandbox/ts-transpiler.js';
+let tsCompilerPromise: Promise<any> | null = null;
+
+async function getTypeScriptCompiler() {
+  if (!tsCompilerPromise) {
+    tsCompilerPromise = import(/* @vite-ignore */ TS_LOCAL_URL).then((m) => m.default || m.ts || m);
+  }
+  return tsCompilerPromise;
+}
 
 // Disable outbound network primitives inside the worker sandbox.
 try {
@@ -40,8 +49,53 @@ function truncateOutput(text: string): string {
   return text.slice(0, MAX_OUTPUT_BYTES) + '\n[Output truncated at 64 KB]';
 }
 
-self.onmessage = (event: MessageEvent<{ code: string }>) => {
-  const { code } = event.data;
+self.onmessage = async (event: MessageEvent<{ type?: string; code: string; isTypeScript?: boolean }>) => {
+  const { type, code, isTypeScript = false } = event.data;
+
+  if (type === 'transpile_react') {
+    try {
+      const ts = await getTypeScriptCompiler();
+      const source = /export\s+default\b/.test(code)
+        ? code
+        : `${code}\nexport default typeof App !== "undefined" ? App : undefined;`;
+
+      const result = ts.transpileModule(source, {
+        fileName: 'App.tsx',
+        reportDiagnostics: true,
+        compilerOptions: {
+          jsx: ts.JsxEmit.React,
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.CommonJS,
+          esModuleInterop: true,
+        },
+      });
+
+      const errors = (result.diagnostics || []).filter(
+        (d: any) => d.category === ts.DiagnosticCategory.Error
+      );
+      if (errors.length > 0) {
+        const formatted = errors
+          .map((d: any) => {
+            const msg = ts.flattenDiagnosticMessageText(d.messageText, '\n');
+            if (d.file && typeof d.start === 'number') {
+              const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
+              return `JSX/TSX SyntaxError (Line ${line + 1}, Col ${character + 1}): ${msg}`;
+            }
+            return `JSX/TSX SyntaxError: ${msg}`;
+          })
+          .join('\n');
+        self.postMessage({ type: 'transpile_result', error: formatted });
+        return;
+      }
+
+      self.postMessage({ type: 'transpile_result', compiledJs: result.outputText });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      self.postMessage({ type: 'transpile_result', error: `JSX Transpiler Error: ${message}` });
+    }
+    return;
+  }
+
   const logs: string[] = [];
   const errors: string[] = [];
 
@@ -53,8 +107,20 @@ self.onmessage = (event: MessageEvent<{ code: string }>) => {
   };
 
   try {
+    let executableCode = code;
+    if (isTypeScript) {
+      const ts = await getTypeScriptCompiler();
+      executableCode = ts.transpileModule(code, {
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.None,
+          removeComments: false,
+        },
+      }).outputText;
+    }
+
     // Shadow global console inside the executed function
-    const runner = new Function('console', code);
+    const runner = new Function('console', executableCode);
     const returnVal = runner(sandboxConsole);
     if (returnVal !== undefined) {
       logs.push(`↳ Return: ${formatArg(returnVal)}`);

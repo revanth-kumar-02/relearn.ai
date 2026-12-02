@@ -113,7 +113,9 @@ async function handleRun(code: string, stdin = '') {
   pyodide.globals.set('__relearn_code__', code);
 
   const harness = `
-import sys, io, builtins, base64
+import sys, io, os, builtins, base64
+
+os.environ["MPLBACKEND"] = "Agg"
 
 _stdin_lines = __relearn_stdin__.splitlines()
 _stdin_idx = 0
@@ -141,21 +143,20 @@ _orig_plt_show = None
 _plt_mod = None
 
 try:
-    if "matplotlib" in sys.modules or "matplotlib.pyplot" in sys.modules:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as _plt
-        _plt_mod = _plt
-        _orig_plt_show = _plt.show
-        def _capture_show(*args, **kwargs):
-            for num in list(_plt.get_fignums()):
-                fig = _plt.figure(num)
-                buf = io.BytesIO()
-                fig.savefig(buf, format="png", dpi=140, bbox_inches="tight")
-                buf.seek(0)
-                _captured_images.append("data:image/png;base64," + base64.b64encode(buf.read()).decode("ascii"))
-                _plt.close(fig)
-        _plt.show = _capture_show
+    import matplotlib
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as _plt
+    _plt_mod = _plt
+    _orig_plt_show = _plt.show
+    def _capture_show(*args, **kwargs):
+        for num in list(_plt.get_fignums()):
+            fig = _plt.figure(num)
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=140, bbox_inches="tight")
+            buf.seek(0)
+            _captured_images.append("data:image/png;base64," + base64.b64encode(buf.read()).decode("ascii"))
+            _plt.close(fig)
+    _plt.show = _capture_show
 except Exception:
     pass
 
