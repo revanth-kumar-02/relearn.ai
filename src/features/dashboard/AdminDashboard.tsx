@@ -50,6 +50,7 @@ const AdminDashboard: React.FC = () => {
 
     const [verificationFilter, setVerificationFilter] = useState<string>('all');
     const [deleteModalUser, setDeleteModalUser] = useState<UserAdminData | null>(null);
+    const [isDeletingUser, setIsDeletingUser] = useState(false);
     const [deleteReason, setDeleteReason] = useState('');
     const [activeActionMenu, setActiveActionMenu] = useState<string | null>(null);
     const [toast, setToast] = useState<{ message: string, type: 'success' | 'error' | 'info' } | null>(null);
@@ -163,18 +164,28 @@ const AdminDashboard: React.FC = () => {
     };
 
     const handleDeleteUser = async () => {
-        if (!deleteModalUser || !deleteReason.trim()) return;
+        if (!deleteModalUser || !deleteReason.trim() || isDeletingUser) return;
+        if (user?.id && deleteModalUser.id === user.id) {
+            setToast({ message: 'You cannot delete your own administrator account.', type: 'error' });
+            return;
+        }
+        setIsDeletingUser(true);
         try {
             await adminService.deleteUser(deleteModalUser.id);
             if (user) logAdminAction(user.id!, user.email!, 'user.delete', 'user', deleteModalUser.id, deleteModalUser.email, { reason: deleteReason });
-            setUsers(users.filter(u => u.id !== deleteModalUser.id));
+            setUsers(prev => prev.filter(u => u.id !== deleteModalUser.id));
             setDeleteModalUser(null);
             setDeleteReason('');
             triggerHaptic('success');
-            setToast({ message: 'User deleted successfully', type: 'success' });
-        } catch (err) {
+            setToast({ message: 'User permanently deleted', type: 'success' });
+            // Refresh users list & overview statistics
+            loadTabData(activeTab, currentPage, verificationFilter);
+            adminService.getGlobalStats().then(setStats).catch(() => {});
+        } catch (err: any) {
             console.error('[AdminDashboard] handleDeleteUser failed:', err);
-            setToast({ message: 'Delete failed', type: 'error' });
+            setToast({ message: err?.message || 'Delete failed', type: 'error' });
+        } finally {
+            setIsDeletingUser(false);
         }
     };
 

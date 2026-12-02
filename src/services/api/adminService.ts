@@ -308,6 +308,19 @@ export const adminService = {
         const diff = Date.now() - new Date(lastActive).getTime();
         return diff > 30 * 60 * 1000;
       });
+    } else if (filter === 'returning') {
+      // Exact same criteria as Overview Returning Users: activity on >= 2 distinct calendar days
+      const { data: actsData } = await supabase
+        .from('activities')
+        .select('user_id, created_at')
+        .limit(5000);
+      const userDaysMap: Record<string, Set<string>> = {};
+      for (const act of actsData || []) {
+        if (!act.user_id || !act.created_at) continue;
+        if (!userDaysMap[act.user_id]) userDaysMap[act.user_id] = new Set();
+        userDaysMap[act.user_id].add(new Date(act.created_at).toDateString());
+      }
+      filteredUsers = allUsers.filter(u => (userDaysMap[u.id]?.size || 0) >= 2);
     } else if (filter === 'recent') {
       // Sort: newest joined first
       filteredUsers = [...allUsers].sort((a, b) => {
@@ -333,26 +346,41 @@ export const adminService = {
 
   // Moderate: Delete a user completely (requires RPC)
   deleteUser: async (userId: string) => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    if (!token) {
+      throw new Error('Authentication session required to delete users.');
+    }
+
+    // Primary: Server-side Netlify Function (deletes dependent records, public.users, and auth.users)
     try {
-      const { error } = await supabase.rpc('delete_user_by_admin', { target_user_id: userId });
-      if (error) throw error;
-    } catch (err) {
-      console.warn('[AdminService] deleteUser RPC failed, running local/fallback delete:', err);
-      try {
-        const rawUsers = safeStorage.getItem('relearn_users');
-        if (rawUsers) {
-          const users = JSON.parse(rawUsers);
-          if (users[userId]) {
-            delete users[userId];
-            safeStorage.setItem('relearn_users', JSON.stringify(users));
-            console.log(`[AdminService] Successfully deleted user ${userId} from localStorage fallback.`);
-            return;
-          }
+      const res = await fetch('/.netlify/functions/admin-delete-user', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ targetUserId: userId }),
+      });
+
+      if (res.status !== 404) {
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload?.error || `User deletion failed (HTTP ${res.status})`);
         }
-      } catch (e) {
-        console.error('[AdminService] Local storage fallback delete failed:', e);
+        return;
       }
-      throw err;
+    } catch (err: any) {
+      // If the server explicitly rejected (4xx/5xx), surface the real error immediately
+      if (err?.message && !/Failed to fetch|NetworkError/i.test(err.message)) {
+        throw err;
+      }
+    }
+
+    // Secondary fallback when running Vite locally without Netlify Dev
+    const { error } = await supabase.rpc('delete_user_by_admin', { target_user_id: userId });
+    if (error) {
+      throw new Error(error.message || 'Failed to delete user.');
     }
   },
 

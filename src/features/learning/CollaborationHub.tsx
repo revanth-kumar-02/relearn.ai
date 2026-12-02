@@ -329,41 +329,65 @@ const CollaborationHub: React.FC = () => {
                             {marathons.map(marathon => {
                                 const participation = getMarathonProgress(marathon.id);
                                 const isJoined = !!participation;
-                                const progressPercent = isJoined ? (participation.progress / marathon.task_goal) * 100 : 0;
-                                const daysRemaining = Math.max(0, Math.ceil((new Date(marathon.end_date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)));
+                                const progressPercent = isJoined && marathon.task_goal > 0
+                                    ? Math.min(100, Math.max(0, (participation.progress / marathon.task_goal) * 100))
+                                    : 0;
+
+                                const nowMs = Date.now();
+                                const startMs = new Date(marathon.start_date).getTime();
+                                const endMs = new Date(marathon.end_date).getTime();
+                                const hasValidDates = Number.isFinite(startMs) && Number.isFinite(endMs);
+                                const isUpcoming = hasValidDates && nowMs < startMs;
+                                const isEnded = hasValidDates && nowMs > endMs;
+                                const statusLabel = isEnded
+                                    ? 'Ended'
+                                    : isUpcoming
+                                    ? 'Upcoming'
+                                    : marathon.status === 'active'
+                                    ? 'Ongoing Event'
+                                    : 'Upcoming';
+
+                                const msDiff = isUpcoming ? startMs - nowMs : Math.max(0, endMs - nowMs);
+                                const daysRemaining = hasValidDates ? Math.ceil(msDiff / (1000 * 60 * 60 * 24)) : 0;
 
                                 return (
-                                    <div key={marathon.id} className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-[2.5rem] p-10 text-white relative overflow-hidden shadow-2xl shadow-indigo-600/20">
+                                    <div key={marathon.id} className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-[2rem] sm:rounded-[2.5rem] p-6 sm:p-10 text-white relative overflow-hidden shadow-2xl shadow-indigo-600/20">
                                         <div className="relative z-10">
-                                            <div className="flex justify-between items-start mb-6">
-                                                <span className="px-4 py-1.5 bg-white/20 backdrop-blur-md rounded-full text-[10px] font-black uppercase tracking-widest">
-                                                    {marathon.status === 'active' ? 'Ongoing Event' : 'Upcoming'}
+                                            <div className="flex flex-wrap justify-between items-start gap-3 mb-6">
+                                                <span className={`px-4 py-1.5 backdrop-blur-md rounded-full text-[10px] font-black uppercase tracking-widest ${isEnded ? 'bg-black/30 text-white/80' : 'bg-white/20 text-white'}`}>
+                                                    {statusLabel}
                                                 </span>
                                                 <div className="flex items-center gap-2">
-                                                    <Icon name="groups" className="text-white/60" />
+                                                    <Icon name="groups" className="text-white/70" />
                                                     <span className="text-xs font-black">{marathon.participant_count} Participating</span>
                                                 </div>
                                             </div>
                                             
-                                            <h2 className="text-4xl font-black tracking-tighter mb-4">{marathon.title}</h2>
-                                            <p className="text-lg font-medium text-white/80 max-w-xl mb-8 leading-relaxed">{marathon.description}</p>
+                                            <h2 className="text-2xl sm:text-4xl font-black tracking-tighter mb-3 sm:mb-4">{marathon.title}</h2>
+                                            <p className="text-sm sm:text-lg font-medium text-white/85 max-w-xl mb-6 sm:mb-8 leading-relaxed">{marathon.description}</p>
                                             
-                                            <div className="flex flex-wrap items-center gap-8">
+                                            <div className="flex flex-wrap items-center gap-6 sm:gap-8">
                                                 <div>
-                                                    <p className="text-3xl font-black">{marathon.xp_reward}</p>
-                                                    <p className="text-[10px] font-black uppercase tracking-widest text-white/60">XP Reward</p>
+                                                    <p className="text-2xl sm:text-3xl font-black">{marathon.xp_reward}</p>
+                                                    <p className="text-[10px] font-black uppercase tracking-widest text-white/70">XP Reward</p>
                                                 </div>
                                                 <div className="h-10 w-px bg-white/20 hidden sm:block" />
                                                 <div>
-                                                    <p className="text-3xl font-black">{daysRemaining} Days</p>
-                                                    <p className="text-[10px] font-black uppercase tracking-widest text-white/60">Remaining</p>
+                                                    <p className="text-2xl sm:text-3xl font-black">
+                                                        {isEnded ? 'Ended' : daysRemaining === 0 ? 'Ends Today' : `${daysRemaining} ${daysRemaining === 1 ? 'Day' : 'Days'}`}
+                                                    </p>
+                                                    <p className="text-[10px] font-black uppercase tracking-widest text-white/70">
+                                                        {isEnded ? 'Event Closed' : isUpcoming ? 'Until Start' : 'Remaining'}
+                                                    </p>
                                                 </div>
                                                 
                                                 {isJoined ? (
-                                                    <div className="flex-1 min-w-[200px]">
-                                                        <div className="flex justify-between items-end mb-2">
-                                                            <p className="text-[10px] font-black uppercase tracking-widest text-white/80">Your Progress: {participation.progress}/{marathon.task_goal} Tasks</p>
-                                                            <p className="text-xl font-black">{Math.round(progressPercent)}%</p>
+                                                    <div className="flex-1 min-w-[220px]">
+                                                        <div className="flex justify-between items-end gap-3 mb-2">
+                                                            <p className="text-[10px] font-black uppercase tracking-widest text-white/85">
+                                                                Your Progress: {participation.progress}/{marathon.task_goal} Tasks
+                                                            </p>
+                                                            <p className="text-lg sm:text-xl font-black tabular-nums">{Math.round(progressPercent)}%</p>
                                                         </div>
                                                         <div className="h-3 w-full bg-white/20 rounded-full overflow-hidden">
                                                             <motion.div 
@@ -376,17 +400,23 @@ const CollaborationHub: React.FC = () => {
                                                 ) : (
                                                     <button 
                                                         onClick={() => handleJoinMarathon(marathon.id)}
-                                                        className="ml-auto px-8 py-4 bg-white text-indigo-600 rounded-2xl font-black text-sm uppercase tracking-widest shadow-xl shadow-black/20 hover:scale-105 transition-all"
+                                                        disabled={isEnded}
+                                                        className="ml-auto px-6 sm:px-8 py-3.5 sm:py-4 bg-white text-indigo-600 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-widest shadow-xl shadow-black/20 hover:scale-105 transition-all disabled:opacity-50 disabled:hover:scale-100"
                                                     >
-                                                        Join Marathon
+                                                        {isEnded ? 'Event Ended' : 'Join Marathon'}
                                                     </button>
                                                 )}
                                             </div>
                                         </div>
                                         {marathon.banner_image && (
-                                            <img src={marathon.banner_image} className="absolute right-0 top-0 h-full w-1/3 object-cover opacity-20 pointer-events-none" />
+                                            <img
+                                                src={marathon.banner_image}
+                                                alt=""
+                                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                                className="absolute right-0 top-0 h-full w-1/3 object-cover opacity-20 pointer-events-none z-0"
+                                            />
                                         )}
-                                        <Icon name="auto_awesome" className="absolute -right-8 -bottom-8 text-[15rem] text-white/5 rotate-12" />
+                                        <Icon name="auto_awesome" className="absolute -right-4 -bottom-4 text-[6rem] sm:text-[8rem] text-white opacity-10 rotate-12 pointer-events-none select-none z-0" />
                                     </div>
                                 );
                             })}

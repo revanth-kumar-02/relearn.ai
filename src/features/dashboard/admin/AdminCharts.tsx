@@ -62,15 +62,16 @@ const AdminCharts: React.FC<AdminChartsProps> = ({ growthData, analytics }) => {
                     <h2 className="text-xl font-black tracking-tight mt-1">Metrics & Trend Analysis</h2>
                 </div>
 
-                <div className="flex bg-slate-100 dark:bg-stone-900 rounded-2xl p-1 overflow-x-auto no-scrollbar max-w-full">
+                <div className="flex bg-slate-100 dark:bg-stone-900 rounded-2xl p-1 overflow-x-auto no-scrollbar max-w-full border border-slate-200/70 dark:border-stone-800">
                     {(['growth', 'activity', 'retention', 'features'] as ChartTab[]).map(tab => (
                         <button
                             key={tab}
+                            type="button"
                             onClick={() => setActiveTab(tab)}
-                            className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${
+                            className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                                 activeTab === tab
-                                    ? 'bg-indigo-650 text-white shadow-md shadow-indigo-600/10'
-                                    : 'text-slate-500 hover:text-indigo-600'
+                                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                                    : 'text-slate-600 dark:text-stone-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white/70 dark:hover:bg-stone-800/70'
                             }`}
                         >
                             {tab === 'growth' ? 'User Growth' :

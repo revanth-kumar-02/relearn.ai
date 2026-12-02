@@ -157,7 +157,7 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
                         value={analytics?.returningUsers || 0} 
                         icon="restart_alt" 
                         color="amber" 
-                        onClick={() => { setActiveTab('users'); setVerificationFilter('recent'); }} 
+                        onClick={() => { setActiveTab('users'); setVerificationFilter('returning'); }} 
                     />
                     <KPICard 
                         label="Retention Rate (D1)" 
@@ -251,35 +251,35 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
             {/* Split layout: Recent Activity & Feature Rankings & Inactive Users */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                 {/* Live Activity Feed */}
-                <div className="lg:col-span-2 glass-card noise-overlay rounded-[2.5rem] p-8 border border-white/40 dark:border-stone-850 shadow-xl">
-                    <div className="flex items-center justify-between mb-6">
+                <div className="lg:col-span-2 glass-card noise-overlay rounded-[2.5rem] p-8 border border-white/40 dark:border-stone-850 shadow-xl flex flex-col">
+                    <div className="flex items-center justify-between mb-6 flex-shrink-0">
                         <div>
                             <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-stone-500">Live Activity Stream</h3>
                             <h2 className="text-lg font-black tracking-tight mt-1">Recent User Actions & Events</h2>
                         </div>
-                        <span className="text-[8px] font-black uppercase tracking-widest bg-indigo-500/10 text-indigo-600 px-3 py-1 rounded-full border border-indigo-500/20 flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 --ping animate-pulse" />
+                        <span className="text-[8px] font-black uppercase tracking-widest bg-indigo-500/10 text-indigo-600 px-3 py-1 rounded-full border border-indigo-500/20 flex items-center gap-1.5 flex-shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
                             Live Feed
                         </span>
                     </div>
 
-                    <div className="space-y-4 max-h-[380px] overflow-y-auto pr-2 no-scrollbar">
+                    <div className="space-y-3 max-h-[520px] overflow-y-auto pr-2">
                         {analytics?.liveFeed && analytics.liveFeed.length > 0 ? (
                             analytics.liveFeed.map((act: any, idx: number) => (
-                                <div key={act.id || idx} className="flex items-start gap-4 p-4 bg-slate-50/50 dark:bg-stone-900/30 rounded-2xl border border-slate-100/60 dark:border-stone-850/50 transition-all hover:bg-slate-50 dark:hover:bg-stone-900/50">
-                                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${act.bg || 'bg-indigo-500/10'} ${act.color || 'text-indigo-650'}`}>
+                                <div key={act.id || idx} className="flex items-start gap-4 p-4 bg-slate-50/70 dark:bg-stone-900/40 rounded-2xl border border-slate-100/80 dark:border-stone-850/50 transition-all hover:bg-slate-50 dark:hover:bg-stone-900/60 shrink-0">
+                                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${act.bg || 'bg-indigo-500/10'} ${act.color || 'text-indigo-600'}`}>
                                         <Icon name={act.icon || 'visibility'} className="text-base" />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-xs font-black truncate max-w-[180px]">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-black truncate">
                                                 {act.user_name || act.user_handle || act.user_email || 'User'}
                                             </span>
-                                            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+                                            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest flex-shrink-0">
                                                 {formatRelativeTime(act.created_at)}
                                             </span>
                                         </div>
-                                        <p className="text-xs font-medium text-slate-500 dark:text-stone-400 mt-1">
+                                        <p className="text-xs font-medium text-slate-600 dark:text-stone-400 mt-1 break-words">
                                             {act.description || 'Opened page'}
                                         </p>
                                     </div>
