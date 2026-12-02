@@ -1,6 +1,8 @@
 import esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import postcss from 'postcss';
+import tailwindcss from 'tailwindcss';
 
 fs.mkdirSync('public/sandbox/pkgs', { recursive: true });
 
@@ -113,5 +115,35 @@ for (const pkgName of SANDBOX_PACKAGES) {
 }
 
 fs.writeFileSync('public/sandbox/manifest.json', JSON.stringify(manifest, null, 2));
+
+// 4. Pre-compiled Tailwind CSS utility bundle for React sandbox workspace
+const tailwindConfig = {
+  content: [],
+  safelist: [
+    { pattern: /^(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|space-x|space-y)-(0|0\.5|1|1\.5|2|2\.5|3|4|5|6|8|10|12|16)$/ },
+    { pattern: /^(w|h|min-h|max-w)-(full|screen|auto|fit|1\/2|1\/3|2\/3|4|5|6|8|10|12|16|20|24|32|48|64|72|80|96|sm|md|lg|xl|2xl|3xl|4xl|5xl|6xl|7xl)$/ },
+    { pattern: /^(flex|inline-flex|grid|inline-grid|block|inline-block|hidden)$/ },
+    { pattern: /^grid-cols-(1|2|3|4|5|6|12)$/, variants: ['sm', 'md', 'lg'] },
+    { pattern: /^col-span-(1|2|3|4|6|12)$/, variants: ['sm', 'md', 'lg'] },
+    { pattern: /^(flex-row|flex-col|flex-wrap|flex-1|shrink-0|items-center|items-start|items-end|justify-between|justify-center|justify-end)$/ },
+    { pattern: /^text-(xs|sm|base|lg|xl|2xl|3xl|4xl|left|center|right)$/ },
+    { pattern: /^font-(normal|medium|semibold|bold|extrabold|mono|sans|serif)$/ },
+    { pattern: /^(rounded|rounded-md|rounded-lg|rounded-xl|rounded-2xl|rounded-full)$/ },
+    { pattern: /^(border|border-0|border-2|border-t|border-b)$/ },
+    { pattern: /^(shadow|shadow-sm|shadow-md|shadow-lg|shadow-xl|overflow-hidden|overflow-auto|cursor-pointer|transition|transition-all)$/ },
+    { pattern: /^(bg|text|border)-(white|black|transparent|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|emerald|teal|cyan|sky|blue|indigo|violet|purple|rose)-(50|100|200|300|400|500|600|700|800|900|950)$/, variants: ['hover'] },
+    'bg-white', 'bg-black', 'text-white', 'text-black', 'mx-auto', 'antialiased',
+  ],
+  theme: { extend: {} },
+  plugins: [],
+};
+
+const twResult = await postcss([tailwindcss(tailwindConfig)]).process(
+  '@tailwind base;\n@tailwind components;\n@tailwind utilities;',
+  { from: undefined }
+);
+fs.writeFileSync('public/sandbox/tailwind.css', twResult.css);
+
+console.log('tailwind.css:', twResult.css.length, 'bytes');
 console.log('react-runtime.js:', fs.statSync('public/sandbox/react-runtime.js').size, 'bytes');
 console.log('ts-transpiler.js:', fs.statSync('public/sandbox/ts-transpiler.js').size, 'bytes');

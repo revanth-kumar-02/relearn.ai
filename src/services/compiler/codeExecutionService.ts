@@ -486,6 +486,7 @@ export async function getLocalReactRuntime(): Promise<string> {
  */
 export function transpileReactCode(
   code: string,
+  fileName = 'App.tsx',
   timeoutMs = 15000
 ): Promise<{ compiledJs?: string; error?: string }> {
   if (typeof window === 'undefined' || typeof Worker === 'undefined') {
@@ -518,7 +519,7 @@ export function transpileReactCode(
       resolve({ error: `JSX transpilation timed out after ${timeoutMs / 1000}s.` });
     }, timeoutMs);
 
-    activeWorker.onmessage = (event: MessageEvent<{ type?: string; compiledJs?: string; error?: string }>) => {
+    activeWorker.onmessage = (event: MessageEvent<{ type?: string; fileName?: string; compiledJs?: string; error?: string }>) => {
       if (event.data?.type !== 'transpile_result') return;
       if (settled) return;
       settled = true;
@@ -535,7 +536,7 @@ export function transpileReactCode(
       resolve({ error: `JSX Transpiler Worker Error: ${err.message || 'Unknown error'}` });
     };
 
-    activeWorker.postMessage({ type: 'transpile_react', code });
+    activeWorker.postMessage({ type: 'transpile_react', code, fileName });
   });
 }
 
@@ -564,7 +565,7 @@ export function extractRequiredPackages(compiledJs: string): string[] {
   let match: RegExpExecArray | null;
   while ((match = re.exec(compiledJs)) !== null) {
     const spec = match[1].trim();
-    if (!spec || CORE_REACT_IMPORTS.has(spec)) continue;
+    if (!spec || spec.startsWith('.') || spec.startsWith('/') || CORE_REACT_IMPORTS.has(spec)) continue;
     // Normalize subpath imports to package name (e.g. 'lucide-react/icons' -> 'lucide-react')
     const pkgName = spec.startsWith('@')
       ? spec.split('/').slice(0, 2).join('/')

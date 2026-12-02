@@ -70,18 +70,20 @@ function truncateOutput(text: string): string {
   return text.slice(0, MAX_OUTPUT_BYTES) + '\n[Output truncated at 64 KB]';
 }
 
-self.onmessage = async (event: MessageEvent<{ type?: string; code: string; isTypeScript?: boolean }>) => {
-  const { type, code, isTypeScript = false } = event.data;
+self.onmessage = async (event: MessageEvent<{ type?: string; code: string; fileName?: string; isTypeScript?: boolean }>) => {
+  const { type, code, fileName = 'App.tsx', isTypeScript = false } = event.data;
 
   if (type === 'transpile_react') {
     try {
       const ts = await getTypeScriptCompiler();
-      const source = /export\s+default\b/.test(code)
-        ? code
-        : `${code}\nexport default typeof App !== "undefined" ? App : undefined;`;
+      const isEntryLike = /\.(jsx|tsx|js|ts)$/.test(fileName) && !/createRoot\s*\(/.test(code);
+      const source =
+        /export\s+default\b/.test(code) || /export\s+\{/.test(code) || /createRoot\s*\(/.test(code) || !isEntryLike
+          ? code
+          : `${code}\nexport default typeof App !== "undefined" ? App : undefined;`;
 
       const result = ts.transpileModule(source, {
-        fileName: 'App.tsx',
+        fileName,
         reportDiagnostics: true,
         compilerOptions: {
           jsx: ts.JsxEmit.React,
@@ -100,19 +102,19 @@ self.onmessage = async (event: MessageEvent<{ type?: string; code: string; isTyp
             const msg = ts.flattenDiagnosticMessageText(d.messageText, '\n');
             if (d.file && typeof d.start === 'number') {
               const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
-              return `JSX/TSX SyntaxError (Line ${line + 1}, Col ${character + 1}): ${msg}`;
+              return `${fileName} (Line ${line + 1}, Col ${character + 1}): ${msg}`;
             }
-            return `JSX/TSX SyntaxError: ${msg}`;
+            return `${fileName}: ${msg}`;
           })
           .join('\n');
-        self.postMessage({ type: 'transpile_result', error: formatted });
+        self.postMessage({ type: 'transpile_result', fileName, error: formatted });
         return;
       }
 
-      self.postMessage({ type: 'transpile_result', compiledJs: result.outputText });
+      self.postMessage({ type: 'transpile_result', fileName, compiledJs: result.outputText });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      self.postMessage({ type: 'transpile_result', error: `JSX Transpiler Error: ${message}` });
+      self.postMessage({ type: 'transpile_result', fileName, error: `${fileName} Transpiler Error: ${message}` });
     }
     return;
   }

@@ -39,9 +39,19 @@ import { detectProgrammingLanguage } from './languageDetector';
 import { ViewportToolbar } from './ViewportToolbar';
 import {
   buildHtmlSandboxDoc,
-  buildReactSandboxDoc,
+  buildReactMultiFileSandboxDoc,
   buildSandboxErrorDoc,
 } from './sandboxHtmlBuilder';
+import {
+  createDefaultHtmlProject,
+  createDefaultReactProject,
+  loadProjectState,
+  saveProjectState,
+  type ProjectWorkspaceState,
+} from './workspace/projectTypes';
+import { bundleHtmlProject } from './workspace/projectBundler';
+import { FileExplorerSidebar } from './workspace/FileExplorerSidebar';
+import { EditorTabsBar } from './workspace/EditorTabsBar';
 import {
   VIEWPORT_PRESETS,
   getOrientedDimensions,
@@ -109,6 +119,9 @@ interface CodePlaygroundProps {
   title?: string;
   onCodeChange?: (code: string) => void;
   readOnly?: boolean;
+  fullViewport?: boolean;
+  onDirtyStateChange?: (hasUnsaved: boolean) => void;
+  onWorkspaceMetaChange?: (meta: { language: PlaygroundLanguage; projectName: string }) => void;
 }
 
 const DEFAULT_SNIPPETS: Record<PlaygroundLanguage, string> = {
@@ -132,6 +145,9 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   title = 'Interactive Editor',
   onCodeChange,
   readOnly = false,
+  fullViewport = false,
+  onDirtyStateChange,
+  onWorkspaceMetaChange,
 }) => {
   const { user } = useAuth();
   const [language, setLanguage] = useState<PlaygroundLanguage>(initialLanguage);
@@ -156,6 +172,119 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const [detectedNotice, setDetectedNotice] = useState<string | null>(null);
   const [suggestedLanguage, setSuggestedLanguage] = useState<PlaygroundLanguage | null>(null);
   const manualOverrideRef = useRef<boolean>(false);
+
+  // Scoped Multi-File Workspace state (exclusively for HTML and React)
+  const [htmlProject, setHtmlProject] = useState<ProjectWorkspaceState>(() =>
+    loadProjectState(user?.id, 'html')
+  );
+  const [reactProject, setReactProject] = useState<ProjectWorkspaceState>(() =>
+    loadProjectState(user?.id, 'react')
+  );
+  const [explorerCollapsed, setExplorerCollapsed] = useState<boolean>(false);
+  const [explorerWidth, setExplorerWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('relearn_playground_explorer_width'));
+      if (Number.isFinite(saved) && saved >= 148 && saved <= 340) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 192;
+  });
+  const [editorRatio, setEditorRatio] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('relearn_playground_editor_ratio'));
+      if (Number.isFinite(saved) && saved >= 28 && saved <= 74) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 52;
+  });
+  const [resizingPane, setResizingPane] = useState<'explorer' | 'split' | null>(null);
+  const [mobilePane, setMobilePane] = useState<'editor' | 'output'>('editor');
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+
+  const isMultiFileMode = language === 'html' || language === 'react';
+  const activeProject = language === 'html' ? htmlProject : reactProject;
+  const setActiveProject = language === 'html' ? setHtmlProject : setReactProject;
+  const activeCode = isMultiFileMode
+    ? activeProject.files[activeProject.activeFile] ?? ''
+    : code;
+
+  // Persist HTML & React projects scoped by user
+  useEffect(() => {
+    saveProjectState(user?.id, htmlProject);
+  }, [user?.id, htmlProject]);
+
+  useEffect(() => {
+    saveProjectState(user?.id, reactProject);
+  }, [user?.id, reactProject]);
+
+  // Notify parent page of dirty state & active workspace metadata
+  useEffect(() => {
+    if (!onDirtyStateChange) return;
+    if (isMultiFileMode) {
+      const fileKeys = Object.keys(activeProject.files);
+      const savedKeys = Object.keys(activeProject.savedFiles);
+      const hasUnsaved =
+        fileKeys.length !== savedKeys.length ||
+        fileKeys.some((k) => activeProject.files[k] !== activeProject.savedFiles[k]);
+      onDirtyStateChange(hasUnsaved);
+    } else {
+      const baseline = initialCode || DEFAULT_SNIPPETS[language];
+      onDirtyStateChange(code.trim().length > 0 && code !== baseline);
+    }
+  }, [isMultiFileMode, activeProject.files, activeProject.savedFiles, code, initialCode, language, onDirtyStateChange]);
+
+  useEffect(() => {
+    if (!onWorkspaceMetaChange) return;
+    const projectName = isMultiFileMode
+      ? `${LANGUAGE_META[language].label} Project`
+      : `${LANGUAGE_META[language].runtimeLabel}`;
+    onWorkspaceMetaChange({ language, projectName });
+  }, [language, isMultiFileMode, onWorkspaceMetaChange]);
+
+  // Persist draggable panel sizes
+  useEffect(() => {
+    try {
+      localStorage.setItem('relearn_playground_explorer_width', String(explorerWidth));
+    } catch {
+      // ignore storage errors
+    }
+  }, [explorerWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('relearn_playground_editor_ratio', String(editorRatio));
+    } catch {
+      // ignore storage errors
+    }
+  }, [editorRatio]);
+
+  // Handle mouse drag resizing for File Explorer <-> Editor and Editor <-> Preview/Console
+  useEffect(() => {
+    if (!resizingPane) return;
+    const handleMouseMove = (e: MouseEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+
+      if (resizingPane === 'explorer') {
+        const nextWidth = Math.min(340, Math.max(148, e.clientX - rect.left));
+        setExplorerWidth(Math.round(nextWidth));
+      } else if (resizingPane === 'split') {
+        const nextRatio = Math.min(74, Math.max(28, ((e.clientX - rect.left) / rect.width) * 100));
+        setEditorRatio(Math.round(nextRatio * 10) / 10);
+      }
+    };
+    const handleMouseUp = () => setResizingPane(null);
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [resizingPane]);
 
   // AI Assistant states
   const [showAiMenu, setShowAiMenu] = useState(false);
@@ -295,13 +424,13 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   // Debounced confidence-based language detection (never clears or executes user code)
   useEffect(() => {
     if (!autoDetect || manualOverrideRef.current) return;
-    if (!code.trim()) {
+    if (!activeCode.trim()) {
       setSuggestedLanguage(null);
       return;
     }
 
     const timer = setTimeout(() => {
-      const result = detectProgrammingLanguage(code, language);
+      const result = detectProgrammingLanguage(activeCode, language);
       if (result.shouldSwitch && result.language) {
         applyDetectedLanguage(result.language);
       } else if (result.suggestion) {
@@ -312,7 +441,118 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [code, autoDetect, language]);
+  }, [activeCode, autoDetect, language]);
+
+  const updateActiveProject = (updater: (prev: ProjectWorkspaceState) => ProjectWorkspaceState) => {
+    setActiveProject((prev) => updater(prev));
+  };
+
+  const handleSelectProjectFile = (filePath: string) => {
+    updateActiveProject((prev) => ({
+      ...prev,
+      activeFile: filePath,
+      openTabs: prev.openTabs.includes(filePath) ? prev.openTabs : [...prev.openTabs, filePath],
+    }));
+  };
+
+  const handleCloseProjectTab = (tabPath: string) => {
+    updateActiveProject((prev) => {
+      if (prev.openTabs.length <= 1) return prev;
+      const nextTabs = prev.openTabs.filter((t) => t !== tabPath);
+      const nextActive = prev.activeFile === tabPath ? nextTabs[nextTabs.length - 1] : prev.activeFile;
+      return { ...prev, openTabs: nextTabs, activeFile: nextActive };
+    });
+  };
+
+  const handleCreateProjectFile = (rawPath: string) => {
+    const clean = rawPath.replace(/^\/+|\/+$/g, '');
+    if (!clean) return;
+    updateActiveProject((prev) => {
+      if (prev.files[clean] !== undefined) {
+        return {
+          ...prev,
+          activeFile: clean,
+          openTabs: prev.openTabs.includes(clean) ? prev.openTabs : [...prev.openTabs, clean],
+        };
+      }
+      return {
+        ...prev,
+        files: { ...prev.files, [clean]: '' },
+        openTabs: [...prev.openTabs, clean],
+        activeFile: clean,
+      };
+    });
+  };
+
+  const handleCreateProjectFolder = (rawFolder: string) => {
+    const clean = rawFolder.replace(/^\/+|\/+$/g, '');
+    if (!clean) return;
+    updateActiveProject((prev) => ({
+      ...prev,
+      folders: prev.folders.includes(clean) ? prev.folders : [...prev.folders, clean],
+    }));
+  };
+
+  const handleRenameProjectFile = (oldPath: string, newPath: string) => {
+    const cleanNew = newPath.replace(/^\/+|\/+$/g, '');
+    if (!cleanNew || cleanNew === oldPath) return;
+    updateActiveProject((prev) => {
+      if (prev.files[cleanNew] !== undefined) return prev;
+      const nextFiles = { ...prev.files };
+      nextFiles[cleanNew] = nextFiles[oldPath] ?? '';
+      delete nextFiles[oldPath];
+
+      const nextSaved = { ...prev.savedFiles };
+      if (nextSaved[oldPath] !== undefined) {
+        nextSaved[cleanNew] = nextSaved[oldPath];
+        delete nextSaved[oldPath];
+      }
+
+      return {
+        ...prev,
+        files: nextFiles,
+        savedFiles: nextSaved,
+        openTabs: prev.openTabs.map((t) => (t === oldPath ? cleanNew : t)),
+        activeFile: prev.activeFile === oldPath ? cleanNew : prev.activeFile,
+        entryPoint: prev.entryPoint === oldPath ? cleanNew : prev.entryPoint,
+      };
+    });
+  };
+
+  const handleDeleteProjectFile = (targetPath: string) => {
+    updateActiveProject((prev) => {
+      const keys = Object.keys(prev.files);
+      if (keys.length <= 1) return prev;
+      const nextFiles = { ...prev.files };
+      delete nextFiles[targetPath];
+      const nextSaved = { ...prev.savedFiles };
+      delete nextSaved[targetPath];
+
+      const remainingKeys = Object.keys(nextFiles);
+      const nextTabs = prev.openTabs.filter((t) => t !== targetPath);
+      const safeTabs = nextTabs.length > 0 ? nextTabs : [remainingKeys[0]];
+      const nextActive = prev.activeFile === targetPath ? safeTabs[0] : prev.activeFile;
+      const nextEntry = prev.entryPoint === targetPath ? remainingKeys[0] : prev.entryPoint;
+
+      return {
+        ...prev,
+        files: nextFiles,
+        savedFiles: nextSaved,
+        openTabs: safeTabs,
+        activeFile: nextActive,
+        entryPoint: nextEntry,
+      };
+    });
+  };
+
+  const handleSaveProject = () => {
+    if (!isMultiFileMode) return;
+    triggerHaptic('light');
+    updateActiveProject((prev) => ({
+      ...prev,
+      savedFiles: { ...prev.files },
+    }));
+  };
 
   const handleLanguageChange = (newLang: PlaygroundLanguage) => {
     triggerHaptic('light');
@@ -320,7 +560,10 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     setSuggestedLanguage(null);
     setDetectedNotice(null);
     setLanguage(newLang);
-    setCode(DEFAULT_SNIPPETS[newLang]);
+    if (newLang !== 'html' && newLang !== 'react') {
+      setCode(DEFAULT_SNIPPETS[newLang]);
+      if (onCodeChange) onCodeChange(DEFAULT_SNIPPETS[newLang]);
+    }
     setLogs([]);
     setSqlResult(null);
     if (newLang === 'html' || newLang === 'react') {
@@ -328,7 +571,6 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     } else {
       setActiveTab('console');
     }
-    if (onCodeChange) onCodeChange(DEFAULT_SNIPPETS[newLang]);
   };
 
   const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -338,12 +580,24 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       setSuggestedLanguage(null);
       setDetectedNotice(null);
     }
-    setCode(val);
+    if (isMultiFileMode) {
+      updateActiveProject((prev) => ({
+        ...prev,
+        files: { ...prev.files, [prev.activeFile]: val },
+      }));
+    } else {
+      setCode(val);
+    }
     if (onCodeChange) onCodeChange(val);
   };
 
   // Keyboard shortcut: Cmd/Ctrl + Enter to run code, Tab for 2-space indent
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && isMultiFileMode) {
+      e.preventDefault();
+      handleSaveProject();
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       runCode();
@@ -352,8 +606,15 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       e.preventDefault();
       const start = e.currentTarget.selectionStart;
       const end = e.currentTarget.selectionEnd;
-      const newCode = code.substring(0, start) + '  ' + code.substring(end);
-      setCode(newCode);
+      const newCode = activeCode.substring(0, start) + '  ' + activeCode.substring(end);
+      if (isMultiFileMode) {
+        updateActiveProject((prev) => ({
+          ...prev,
+          files: { ...prev.files, [prev.activeFile]: newCode },
+        }));
+      } else {
+        setCode(newCode);
+      }
       if (onCodeChange) onCodeChange(newCode);
       setTimeout(() => {
         if (textareaRef.current) {
@@ -421,10 +682,10 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     if (isRunning) return;
     triggerHaptic('medium');
 
-    // If user pastes and clicks Run before the 350ms debounce fires, run detection synchronously
+    // If user pastes and clicks Run before the 350ms debounce fires, run detection synchronously (single-file modes)
     let activeLanguage = language;
-    if (autoDetect && !manualOverrideRef.current && code.trim()) {
-      const detected = detectProgrammingLanguage(code, language);
+    if (!isMultiFileMode && autoDetect && !manualOverrideRef.current && activeCode.trim()) {
+      const detected = detectProgrammingLanguage(activeCode, language);
       if (detected.shouldSwitch && detected.language) {
         activeLanguage = detected.language;
         applyDetectedLanguage(detected.language);
@@ -437,7 +698,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     setSqlResult(null);
     setChartImages([]);
 
-    if (!code.trim()) {
+    if (!isMultiFileMode && !activeCode.trim()) {
       setLogs([{
         id: crypto.randomUUID(),
         type: 'info',
@@ -448,20 +709,30 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
       return;
     }
 
-    // HTML & React Rendering in sandboxed client iframe (opaque origin + strict CSP)
+    // HTML & React Multi-File Project Execution in sandboxed client iframe
     if (activeLanguage === 'html' || activeLanguage === 'react') {
       setActiveTab('preview');
 
       if (activeLanguage === 'react') {
         try {
-          const [runtimeBundle, tailwindCss, transpiled] = await Promise.all([
+          const projectFiles = reactProject.files;
+          const jsPaths = Object.keys(projectFiles).filter((p) => /\.(jsx|tsx|js|ts)$/.test(p));
+          const cssFiles: Record<string, string> = {};
+          const jsonFiles: Record<string, string> = {};
+          for (const [p, content] of Object.entries(projectFiles)) {
+            if (p.endsWith('.css')) cssFiles[p] = content;
+            else if (p.endsWith('.json')) jsonFiles[p] = content;
+          }
+
+          const [runtimeBundle, tailwindCss, ...transpiledList] = await Promise.all([
             getLocalReactRuntime(),
             getLocalTailwindCss(),
-            transpileReactCode(code),
+            ...jsPaths.map((p) => transpileReactCode(projectFiles[p], p).then((res) => ({ path: p, res }))),
           ]);
 
-          if (transpiled.error || !transpiled.compiledJs) {
-            const errMsg = transpiled.error || 'Failed to transpile React JSX/TSX.';
+          const firstError = transpiledList.find((item) => item.res.error || !item.res.compiledJs);
+          if (firstError) {
+            const errMsg = firstError.res.error || `Failed to transpile ${firstError.path}.`;
             setLogs((prev) => [
               ...prev,
               {
@@ -477,7 +748,13 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
             return;
           }
 
-          const deps = await resolveReactDependencies(transpiled.compiledJs);
+          const modules: Record<string, string> = {};
+          for (const item of transpiledList) {
+            modules[item.path] = item.res.compiledJs!;
+          }
+
+          const combinedCompiled = Object.values(modules).join('\n');
+          const deps = await resolveReactDependencies(combinedCompiled);
           if (deps.error) {
             setLogs((prev) => [
               ...prev,
@@ -494,7 +771,22 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
             return;
           }
 
-          setHtmlSrcDoc(buildReactSandboxDoc(runtimeBundle, transpiled.compiledJs, deps.bundles, tailwindCss));
+          let entryPath = reactProject.entryPoint;
+          if (!modules[entryPath]) {
+            entryPath = jsPaths[0] || entryPath;
+          }
+
+          setHtmlSrcDoc(
+            buildReactMultiFileSandboxDoc(
+              runtimeBundle,
+              modules,
+              cssFiles,
+              jsonFiles,
+              entryPath,
+              deps.bundles,
+              tailwindCss
+            )
+          );
         } catch (err: any) {
           const msg = err?.message || String(err);
           setLogs((prev) => [
@@ -509,7 +801,18 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
           setHtmlSrcDoc(buildSandboxErrorDoc(msg));
         }
       } else {
-        setHtmlSrcDoc(buildHtmlSandboxDoc(code));
+        const bundled = bundleHtmlProject(htmlProject.files, htmlProject.entryPoint);
+        if (bundled.warnings.length > 0) {
+          setLogs(
+            bundled.warnings.map((w) => ({
+              id: crypto.randomUUID(),
+              type: 'warn' as const,
+              message: w,
+              timestamp: new Date().toLocaleTimeString(),
+            }))
+          );
+        }
+        setHtmlSrcDoc(bundled.html ? buildHtmlSandboxDoc(bundled.html) : buildSandboxErrorDoc(bundled.warnings.join('\n')));
       }
       setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       setIsRunning(false);
@@ -751,17 +1054,24 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 
   const handleCopy = () => {
     triggerHaptic('light');
-    navigator.clipboard.writeText(code);
+    navigator.clipboard.writeText(activeCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
 
   const handleReset = () => {
     triggerHaptic('light');
-    setCode(DEFAULT_SNIPPETS[language]);
+    if (isMultiFileMode) {
+      const fresh = language === 'html' ? createDefaultHtmlProject() : createDefaultReactProject();
+      setActiveProject(fresh);
+      if (onCodeChange) onCodeChange(fresh.files[fresh.activeFile] || '');
+    } else {
+      setCode(DEFAULT_SNIPPETS[language]);
+      if (onCodeChange) onCodeChange(DEFAULT_SNIPPETS[language]);
+    }
     setLogs([]);
     setSqlResult(null);
-    if (onCodeChange) onCodeChange(DEFAULT_SNIPPETS[language]);
+    setChartImages([]);
   };
 
   // AI Assistant action
@@ -786,7 +1096,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 Language: ${language}
 
 \`\`\`${language}
-${code.slice(0, 4000)}
+${activeCode.slice(0, 4000)}
 \`\`\``;
 
     try {
@@ -805,12 +1115,17 @@ ${code.slice(0, 4000)}
     }
   };
 
-  const lineCount = code ? code.split('\n').length : 1;
+  const lineCount = activeCode ? activeCode.split('\n').length : 1;
 
   return (
     <div className={`flex flex-col bg-stone-900 border border-stone-800 overflow-hidden shadow-xl transition-all ${
-      isFullscreen ? 'fixed inset-0 z-50 rounded-none border-0' : 'w-full rounded-2xl'
+      isFullscreen
+        ? 'fixed inset-0 z-50 rounded-none border-0'
+        : fullViewport
+        ? 'flex-1 min-h-0 w-full rounded-none border-0'
+        : 'w-full rounded-2xl'
     }`}>
+      {resizingPane && <div className="fixed inset-0 z-[90] cursor-col-resize select-none" />}
       {/* Top Header: Minimal Full-Screen Preview Bar OR Full Editor Toolbar */}
       {isHtmlPreviewFullscreen ? (
         <div className="flex items-center justify-between px-3 sm:px-4 py-2 bg-stone-950 border-b border-stone-800/80 gap-2 flex-shrink-0">
@@ -1025,22 +1340,77 @@ ${code.slice(0, 4000)}
       </div>
       )}
 
-      {/* Main Split Grid: Code Editor (Left) & Output Console / Preview (Right) */}
+      {/* Mobile / Tablet Pane Switcher (< lg) */}
+      {fullViewport && !isHtmlPreviewFullscreen && (
+        <div className="lg:hidden flex items-center gap-1 px-3 py-1.5 bg-stone-950 border-b border-stone-800/80 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobilePane('editor')}
+            className={`flex-1 py-1.5 rounded-md text-xs font-mono font-semibold transition-colors ${
+              mobilePane === 'editor'
+                ? 'bg-stone-800 text-white'
+                : 'text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            Code Editor
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobilePane('output')}
+            className={`flex-1 py-1.5 rounded-md text-xs font-mono font-semibold transition-colors ${
+              mobilePane === 'output'
+                ? 'bg-stone-800 text-white'
+                : 'text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            {isPreviewLanguage ? 'Preview & Console' : `Console${logs.length > 0 ? ` (${logs.length})` : ''}`}
+          </button>
+        </div>
+      )}
+
+      {/* Main Split Workspace: Code Editor (Left) & Output Console / Preview (Right) */}
       <div
-        className={`grid divide-stone-800 ${
-          isHtmlPreviewFullscreen
-            ? 'grid-cols-1 flex-1 min-h-0'
-            : isFullscreen
-            ? 'grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x flex-1 min-h-0'
-            : 'grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x h-[540px]'
+        ref={splitContainerRef}
+        style={{ '--editor-width': `${editorRatio}%` } as React.CSSProperties}
+        className={`flex flex-col lg:flex-row ${
+          isHtmlPreviewFullscreen || isFullscreen || fullViewport
+            ? 'flex-1 min-h-0'
+            : 'h-[540px]'
         }`}
       >
         {/* Editor Buffer (hidden in HTML Full-Screen Preview without unmounting state) */}
-        <div className={`flex-col h-full min-h-0 bg-stone-950/60 overflow-hidden ${isHtmlPreviewFullscreen ? 'hidden' : 'flex'}`}>
+        <div
+          className={`flex-col h-full min-h-0 bg-stone-950/60 overflow-hidden ${
+            isHtmlPreviewFullscreen
+              ? 'hidden'
+              : fullViewport
+              ? `${mobilePane === 'editor' ? 'flex flex-1 min-h-0' : 'hidden lg:flex'} w-full lg:w-[var(--editor-width)] lg:flex-none`
+              : 'flex w-full lg:w-[var(--editor-width)] lg:flex-none'
+          }`}
+        >
           <div className="flex items-center justify-between px-3 py-1.5 bg-stone-950/80 border-b border-stone-800/60 text-[10px] font-mono text-stone-500 flex-shrink-0">
-            <span>Buffer: {language}</span>
-            <span>{lineCount}L • {code.length}C</span>
+            <span>
+              {isMultiFileMode ? `File: ${activeProject.activeFile}` : `Buffer: ${language}`}
+            </span>
+            <span>{lineCount}L • {activeCode.length}C</span>
           </div>
+
+          {/* React Workspace Capabilities Bar */}
+          {language === 'react' && (
+            <div className="px-2.5 py-1.5 bg-stone-950/90 border-b border-stone-800/60 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono flex-shrink-0">
+              <div className="flex items-center gap-1.5">
+                <span className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/50 text-cyan-300 font-semibold">
+                  ✓ Tailwind CSS
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-semibold">
+                  ✓ React 19
+                </span>
+              </div>
+              <span className="text-stone-400 truncate">
+                Packages: recharts · lucide-react · framer-motion · react-router-dom
+              </span>
+            </div>
+          )}
 
           {/* Python Dependency Bar (separated from Python source code) */}
           {language === 'python' && (
@@ -1101,33 +1471,110 @@ ${code.slice(0, 4000)}
             </div>
           )}
 
-          <div className="flex flex-1 min-h-0 overflow-y-auto font-mono text-xs sm:text-sm items-start">
-            {/* Line numbers */}
-            <div className="py-3 px-2 bg-stone-950/40 select-none text-stone-600 text-right font-mono text-xs w-10 flex-shrink-0 border-r border-stone-800/40 min-h-full">
-              {Array.from({ length: Math.max(lineCount, 20) }).map((_, i) => (
-                <div key={i} className="leading-6">
-                  {i + 1}
-                </div>
-              ))}
-            </div>
-
-            {/* Code Textarea */}
-            <textarea
-              ref={textareaRef}
-              value={code}
-              onChange={handleCodeChange}
-              onKeyDown={handleKeyDown}
-              readOnly={readOnly}
-              spellCheck={false}
-              rows={Math.max(lineCount, 20)}
-              className="flex-1 p-3 bg-transparent text-stone-100 resize-none outline-none leading-6 font-mono selection:bg-primary/30 w-full overflow-x-auto overflow-y-hidden whitespace-pre tab-2 min-h-full"
-              placeholder={LANGUAGE_META[language].placeholder}
+          {/* Multi-File Tabs Bar (exclusively for HTML and React) */}
+          {isMultiFileMode && (
+            <EditorTabsBar
+              openTabs={activeProject.openTabs}
+              activeFile={activeProject.activeFile}
+              files={activeProject.files}
+              savedFiles={activeProject.savedFiles}
+              onSelectTab={handleSelectProjectFile}
+              onCloseTab={handleCloseProjectTab}
+              onSaveProject={handleSaveProject}
             />
+          )}
+
+          <div className="flex flex-1 min-h-0 overflow-hidden">
+            {/* Collapsible File Explorer Sidebar (exclusively for HTML and React) */}
+            {isMultiFileMode && (
+              <>
+                <FileExplorerSidebar
+                  files={activeProject.files}
+                  savedFiles={activeProject.savedFiles}
+                  folders={activeProject.folders}
+                  activeFile={activeProject.activeFile}
+                  entryPoint={activeProject.entryPoint}
+                  collapsed={explorerCollapsed}
+                  width={explorerCollapsed ? undefined : explorerWidth}
+                  onToggleCollapse={() => setExplorerCollapsed((c) => !c)}
+                  onSelectFile={handleSelectProjectFile}
+                  onCreateFile={handleCreateProjectFile}
+                  onCreateFolder={handleCreateProjectFolder}
+                  onRenameFile={handleRenameProjectFile}
+                  onDeleteFile={handleDeleteProjectFile}
+                  onSetEntryPoint={(entryPath) =>
+                    updateActiveProject((prev) => ({ ...prev, entryPoint: entryPath }))
+                  }
+                />
+                {!explorerCollapsed && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize file explorer"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setResizingPane('explorer');
+                    }}
+                    className="hidden lg:block w-1 cursor-col-resize bg-stone-800/50 hover:bg-primary/70 active:bg-primary flex-shrink-0 transition-colors"
+                    title="Drag to resize file explorer"
+                  />
+                )}
+              </>
+            )}
+
+            <div className="flex flex-1 min-h-0 overflow-y-auto font-mono text-xs sm:text-sm items-start">
+              {/* Line numbers */}
+              <div className="py-3 px-2 bg-stone-950/40 select-none text-stone-600 text-right font-mono text-xs w-10 flex-shrink-0 border-r border-stone-800/40 min-h-full">
+                {Array.from({ length: Math.max(lineCount, 20) }).map((_, i) => (
+                  <div key={i} className="leading-6">
+                    {i + 1}
+                  </div>
+                ))}
+              </div>
+
+              {/* Code Textarea */}
+              <textarea
+                ref={textareaRef}
+                value={activeCode}
+                onChange={handleCodeChange}
+                onKeyDown={handleKeyDown}
+                readOnly={readOnly}
+                spellCheck={false}
+                rows={Math.max(lineCount, 20)}
+                className="flex-1 p-3 bg-transparent text-stone-100 resize-none outline-none leading-6 font-mono selection:bg-primary/30 w-full overflow-x-auto overflow-y-hidden whitespace-pre tab-2 min-h-full"
+                placeholder={LANGUAGE_META[language].placeholder}
+              />
+            </div>
           </div>
         </div>
 
+        {/* Draggable Splitter: Editor <-> Output/Preview */}
+        {!isHtmlPreviewFullscreen && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize editor and preview panes"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setResizingPane('split');
+            }}
+            className="hidden lg:flex w-1.5 cursor-col-resize bg-stone-900 hover:bg-primary/60 active:bg-primary items-center justify-center flex-shrink-0 border-x border-stone-800/80 transition-colors group"
+            title="Drag to resize editor and output"
+          >
+            <div className="w-0.5 h-8 rounded-full bg-stone-700 group-hover:bg-white/80 transition-colors" />
+          </div>
+        )}
+
         {/* Output Side */}
-        <div className="flex flex-col h-full min-h-0 bg-stone-950 overflow-hidden">
+        <div
+          className={`flex-col h-full min-h-0 bg-stone-950 overflow-hidden flex-1 min-w-0 ${
+            fullViewport && !isHtmlPreviewFullscreen
+              ? mobilePane === 'output'
+                ? 'flex'
+                : 'hidden lg:flex'
+              : 'flex'
+          }`}
+        >
           {/* Output Switcher Tabs (hidden in HTML Full-Screen Preview) */}
           {!isHtmlPreviewFullscreen && (
           <div className="flex items-center justify-between px-3 py-1.5 bg-stone-950 border-b border-stone-800 text-xs flex-shrink-0">

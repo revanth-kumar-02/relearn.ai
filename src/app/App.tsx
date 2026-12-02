@@ -321,6 +321,7 @@ const AppContent: React.FC = () => {
 
   const hideMobileNavPaths = [
     ...authPaths,
+    '/playground',
     '/learning-workspace',
     '/add-task',
     '/edit-task',
@@ -333,6 +334,7 @@ const AppContent: React.FC = () => {
 
   const hideSidebarPaths = [
     ...authPaths,
+    '/playground',
     '/rooms/'
   ];
 
@@ -351,9 +353,10 @@ const AppContent: React.FC = () => {
   };
 
   const isDiary = location.pathname === '/diary';
+  const isDedicatedPlayground = location.pathname === '/playground';
 
   return (
-    <div className={`flex min-h-screen ${isDiary ? 'bg-cream dark:bg-dark-cream' : 'bg-background-light dark:bg-background-dark'} overflow-hidden transition-colors duration-500`}>
+    <div className={`flex ${isDedicatedPlayground ? 'h-screen' : 'min-h-screen'} ${isDiary ? 'bg-cream dark:bg-dark-cream' : 'bg-background-light dark:bg-background-dark'} overflow-hidden transition-colors duration-500`}>
       <a 
         href="#main-content" 
         className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[100] focus:bg-primary focus:text-white focus:px-4 focus:py-2 focus:rounded-lg focus:font-bold focus:shadow-xl"
@@ -522,8 +525,8 @@ const AppContent: React.FC = () => {
           '--sidebar-width': showSidebar ? (isSidebarExpanded ? '18rem' : '5rem') : '0rem'
         } as React.CSSProperties}
       >
-        <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar scroll-smooth">
-          <div className={`mx-auto w-full ${isAuthPage || location.pathname.startsWith('/rooms/') ? '' : (isDiary ? 'pb-32 md:pb-8' : 'max-w-[1440px] px-4 md:px-8 pb-32 md:pb-12')}`}>
+        <div className={`flex-1 ${isDedicatedPlayground ? 'overflow-hidden flex flex-col' : 'overflow-y-auto overflow-x-hidden no-scrollbar scroll-smooth'}`}>
+          <div className={`mx-auto w-full ${isDedicatedPlayground ? 'h-full flex flex-col' : isAuthPage || location.pathname.startsWith('/rooms/') ? '' : (isDiary ? 'pb-32 md:pb-8' : 'max-w-[1440px] px-4 md:px-8 pb-32 md:pb-12')}`}>
             <AnimatePresence mode="wait">
                 <motion.div
                     key={location.pathname}
@@ -531,6 +534,7 @@ const AppContent: React.FC = () => {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -20, scale: 1.02 }}
                     transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                    className={isDedicatedPlayground ? 'h-full flex flex-col' : undefined}
                 >
                     <Suspense fallback={<PageLoader />}>
                     <Routes location={location}>
