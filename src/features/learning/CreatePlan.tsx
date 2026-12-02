@@ -191,21 +191,21 @@ const CreatePlan: React.FC = () => {
             showToast("Plan generated successfully!", "success");
             triggerHaptic('success'); // U3: Tactile feedback
 
-            // Background high-quality image generation (also abortable)
+            // Background high-quality image generation (detached from CreatePlan unmount abort so navigation to PlanDetails doesn't cancel it)
             generatePlanCoverImage(
                 {
                     planId,
                     title: planTitle,
                     subject: resolvedSubject,
+                    category: resolvedSubject,
                     description: parsedData.description,
                     difficulty,
                     topics: newTasks.slice(0, 6).map(t => t.subtitle || t.title),
-                },
-                abortControllerRef.current.signal
+                }
             ).then(imageUrl => {
                 if (imageUrl) updatePlan(planId, { coverImage: imageUrl });
             }).catch(err => {
-                if (err.message !== "AbortError") {
+                if (err?.message !== "AbortError") {
                     console.error("Failed to generate high-quality cover:", err);
                 }
             });

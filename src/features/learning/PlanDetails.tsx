@@ -104,11 +104,33 @@ const PlanDetails: React.FC = () => {
     return () => clearTimeout(timer);
   }, [progressPercentage]);
 
+  const migratedCoverIdsRef = React.useRef<Set<string>>(new Set());
+
   useEffect(() => {
       if (!currentPlan) return;
 
       const primarySrc = currentPlan.coverImage || '';
       const svgFallback = createFallbackSVG(currentPlan.title, currentPlan.subject);
+
+      // Migrate plans stuck on SVG fallback or missing coverImage once in the background
+      if ((!primarySrc || primarySrc.startsWith('data:image/svg+xml')) && !migratedCoverIdsRef.current.has(currentPlan.id)) {
+          migratedCoverIdsRef.current.add(currentPlan.id);
+          generatePlanCoverImage({
+              planId: currentPlan.id,
+              title: currentPlan.title,
+              subject: currentPlan.subject,
+              category: currentPlan.subject,
+              description: currentPlan.description,
+              difficulty: currentPlan.difficulty,
+              topics: planTasks.slice(0, 6).map(t => t.subtitle || t.title),
+          }).then((newUrl) => {
+              if (newUrl && !newUrl.startsWith('data:image/svg+xml')) {
+                  updatePlan(currentPlan.id, { coverImage: newUrl });
+              }
+          }).catch(() => {
+              // Keep SVG fallback cleanly if offline
+          });
+      }
 
       if (!primarySrc) {
           setResolvedImage(svgFallback);

@@ -6,9 +6,12 @@ export interface PlanImageContext {
   planId?: string;
   title: string;
   subject?: string;
+  category?: string;
+  domain?: string;
   description?: string;
   difficulty?: string;
   topics?: string[];
+  objectives?: string[];
   regenerate?: boolean;
 }
 
@@ -64,10 +67,15 @@ function normalizeContext(input: string | PlanImageContext): PlanImageContext {
     planId: input.planId,
     title: (input.title || "Learning Plan").trim(),
     subject: input.subject?.trim(),
+    category: input.category?.trim(),
+    domain: input.domain?.trim(),
     description: input.description?.trim(),
     difficulty: input.difficulty?.trim(),
     topics: Array.isArray(input.topics)
       ? input.topics.map((t) => t.trim()).filter(Boolean).slice(0, 6)
+      : undefined,
+    objectives: Array.isArray(input.objectives)
+      ? input.objectives.map((o) => o.trim()).filter(Boolean).slice(0, 4)
       : undefined,
     regenerate: input.regenerate,
   };
@@ -124,7 +132,15 @@ export function validateImagePrompt(prompt: string, allowGaming: boolean): strin
  * without hardcoding individual plan titles.
  */
 function synthesizeContextualScene(ctx: PlanImageContext): string {
-  const combined = [ctx.title, ctx.subject, ctx.description, ...(ctx.topics || [])]
+  const combined = [
+    ctx.title,
+    ctx.subject,
+    ctx.category,
+    ctx.domain,
+    ctx.description,
+    ...(ctx.topics || []),
+    ...(ctx.objectives || []),
+  ]
     .filter(Boolean)
     .join(" ");
   const lower = combined.toLowerCase();
@@ -140,36 +156,48 @@ function synthesizeContextualScene(ctx: PlanImageContext): string {
       ? "architectural, detailed, systems-level"
       : "structured, modern, professional";
 
-  // Distinguish C# / .NET vs C / Systems vs Python vs Data/ML vs Web vs Security vs Mobile vs SQL vs GameDev
+  // Dynamically derive subject-accurate educational scenes from plan context
   let domainVisuals = `clean modern educational workspace with domain-specific diagrams, notebooks, and structured visual models representing ${ctx.subject || ctx.title}`;
 
   if (isGameDev) {
     domainVisuals =
       "modern game development studio desk with a 3D viewport wireframe scene, physics collider nodes, and level editor terrain on an ultrawide monitor";
+  } else if (/\b(ui\/ux|ux|ui\s+design|product\s+design|design\s+principles|design\s+system|figma|wirefram|typography|usability)\b/i.test(lower)) {
+    domainVisuals =
+      "professional product design workspace featuring mobile and web interface wireframes, grid layout cards, typography specimen sheets, color palette swatches, and design system component boards";
+  } else if (/\b(molecular\s*biology|biology|genetics|dna|rna|protein|cell\s+biology|biochem|microbiology|neuroscience)\b/i.test(lower)) {
+    domainVisuals =
+      "modern molecular biology research laboratory desk with 3D double-helix molecular models, glass petri dishes, precision micropipettes, and microscopic cellular structure visuals";
+  } else if (/\b(digital\s*marketing|marketing|seo|content\s+strategy|branding|social\s+media|conversion|growth)\b/i.test(lower)) {
+    domainVisuals =
+      "modern digital marketing strategy studio featuring campaign funnel diagrams, audience analytics charts, editorial moodboards, and clean media planning displays";
   } else if (/\bc#\b|\bc-sharp\b|\bcsharp\b|\.net\b/i.test(lower)) {
     domainVisuals =
       "clean software engineering workstation displaying structured C-Sharp (.NET) class hierarchies, object-oriented module blocks, and a calm dark-slate IDE editor on a crisp monitor";
   } else if (/\bc\s+programming\b|\bbeginner\s+c\b|\blanguage\s+c\b|\bpointers?\b|\bmalloc\b/i.test(lower) && !/\bc\+\+|\bc#|css/i.test(lower)) {
     domainVisuals =
-      "minimalist systems programming desk showing low-level memory address blocks, pointer diagrams, and terminal compiler output on a matte monitor";
+      "minimalist systems programming desk showing low-level memory address blocks, pointer diagrams, and a clean C code editor on a matte studio monitor";
   } else if (/\bpython\b/i.test(lower)) {
     domainVisuals =
       "bright modern coding workspace with clean Python script modules, interactive notebook cells, and clear geometric flowcharts on a sleek display";
   } else if (/\bandroid\b|\bkotlin\b|\bflutter\b|\bios\b|\bswift\b|\bmobile\b/i.test(lower)) {
     domainVisuals =
       "mobile app engineering desk with a clean smartphone UI wireframe prototype beside structured component code on a studio monitor";
-  } else if (/\bsql\b|\bdatabase\b|\bpostgres\b|\bmysql\b|\bsqlite\b/i.test(lower)) {
+  } else if (/\bsql\b|\bdatabase\b|\bpostgres\b|\bmysql\b|\bsqlite\b|\bschema\b/i.test(lower)) {
     domainVisuals =
       "clean database engineering workstation showing relational table schemas, entity-relationship connections, and structured query results on a crisp display";
-  } else if (/\bmachine\s*learning\b|\bdeep\s*learning\b|\bneural\b|\bai\b/i.test(lower)) {
+  } else if (/\bmachine\s*learning\b|\bdeep\s*learning\b|\bneural\b|\bartificial\s+intelligence\b|\bmodel\s+training\b/i.test(lower)) {
     domainVisuals =
       "modern research desk featuring layered neural network node graphs, loss-curve training charts, and mathematical vector diagrams on an editorial display";
-  } else if (/\bdata\s*analy|\banalytics\b|\btableau\b|\bpower\s*bi\b|\bpandas\b/i.test(lower)) {
+  } else if (/\bdata\s*analy|\banalytics\b|\btableau\b|\bpower\s*bi\b|\bpandas\b|\bdata\s+visual/i.test(lower)) {
     domainVisuals =
       "clean data analytics workspace displaying multi-chart dashboards, bar and scatter plots, and structured statistical tables in warm natural daylight";
-  } else if (/\bcyber\s*security\b|\bsecurity\b|\bnetwork\s*defense\b|\bpenetration\b/i.test(lower)) {
+  } else if (/\bcyber\s*security\b|\bsecurity\b|\bnetwork\s*defense\b|\bpenetration\b|\bencryption\b/i.test(lower)) {
     domainVisuals =
       "defensive cybersecurity operations desk showing encrypted network topology diagrams, firewall shield layers, and packet inspection telemetry";
+  } else if (/\b(cloud|aws|azure|gcp|docker|kubernetes|devops|terraform)\b/i.test(lower)) {
+    domainVisuals =
+      "cloud architecture workstation showing distributed server cluster diagrams, container orchestration nodes, and clean infrastructure pipelines";
   } else if (/\bweb\b|\bhtml\b|\bcss\b|\bjavascript\b|\breact\b|\bfrontend\b/i.test(lower)) {
     domainVisuals =
       "modern web development studio showing responsive browser layout wireframes, UI grid components, and clean frontend code on a wide display";
@@ -177,10 +205,10 @@ function synthesizeContextualScene(ctx: PlanImageContext): string {
 
   const exclusions = isGameDev
     ? "No readable text, no watermarks, no weapons."
-    : "No humanoid robots, no armored soldiers, no sci-fi game characters, no weapons, no readable text, no fabricated logos.";
+    : "No humanoid robots, no armored soldiers, no sci-fi game characters, no weapons, no readable text, no title overlays, no fabricated logos.";
 
   return validateImagePrompt(
-    `Editorial educational illustration of ${domainVisuals}${topicsText ? `, ${topicsText}` : ""}. Aesthetic: ${levelTone}, warm studio lighting, clean architectural composition, soft depth of field, high-resolution modern tech photography. ${exclusions}`,
+    `Editorial educational illustration of ${domainVisuals}${topicsText ? `, ${topicsText}` : ""}. Aesthetic: ${levelTone}, warm studio lighting, clean architectural composition, soft depth of field, high-resolution modern editorial photography. ${exclusions}`,
     isGameDev
   );
 }
@@ -249,14 +277,14 @@ export async function buildContextAwareImagePrompt(
   const seedInput = `${ctx.planId || ctx.title}:${ctx.subject || ""}:${ctx.regenerate ? Date.now() : "stable"}`;
   const seed = (hashString(seedInput) % 900000) + 100000;
 
-  const url = `https://pollinations.ai/p/${encodeURIComponent(prompt)}?width=1280&height=720&seed=${seed}&model=flux&nologo=true`;
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1280&height=720&seed=${seed}&model=flux&nologo=true`;
   return { prompt, url, seed, isGameDev };
 }
 
 /**
  * Verifies that a generated image URL resolves cleanly in the browser before caching.
  */
-function verifyImageLoads(url: string, signal?: AbortSignal, timeoutMs = 12000): Promise<boolean> {
+function verifyImageLoads(url: string, signal?: AbortSignal, timeoutMs = 25000): Promise<boolean> {
   if (typeof window === "undefined" || typeof Image === "undefined") {
     return Promise.resolve(true);
   }

@@ -78,6 +78,28 @@ const TEST_PLANS: PlanImageContext[] = [
     difficulty: "Beginner",
     topics: ["SELECT & WHERE", "JOINs", "GROUP BY", "Schema Design"],
   },
+  {
+    planId: "plan-11",
+    title: "14-Day Beginner UI/UX Design Principles Curriculum",
+    subject: "Design",
+    category: "Design",
+    difficulty: "Beginner",
+    topics: ["Design Thinking", "Wireframing", "Typography", "Color Systems"],
+  },
+  {
+    planId: "plan-12",
+    title: "Molecular Biology Essentials",
+    subject: "Molecular Biology",
+    difficulty: "Intermediate",
+    topics: ["DNA Replication", "Gene Expression", "Protein Folding"],
+  },
+  {
+    planId: "plan-13",
+    title: "Digital Marketing Strategy",
+    subject: "Digital Marketing",
+    difficulty: "Beginner",
+    topics: ["SEO", "Content Funnels", "Audience Analytics"],
+  },
 ];
 
 const BANNED_NON_GAMING_RE = /\b(nano-banana|hero-asset|chunky 3d silhouette|glossy plastic|octane render|armored|robot|mech|soldier|cyborg|weapon)\b/i;
@@ -111,9 +133,11 @@ async function runTests() {
       );
     }
 
-    assert.ok(url.startsWith("https://pollinations.ai/p/"), "Expected Pollinations URL");
+    assert.ok(url.startsWith("https://image.pollinations.ai/prompt/"), "Expected direct Pollinations image URL");
     const svgFallback = createFallbackSVG(plan.title, plan.subject);
     assert.ok(svgFallback.startsWith("data:image/svg+xml;base64,"), "Expected valid base64 SVG fallback");
+    const decodedSvg = Buffer.from(svgFallback.replace("data:image/svg+xml;base64,", ""), "base64").toString("utf8");
+    assert.equal(/<text\b/i.test(decodedSvg), false, "Fallback SVG must not embed text behind frontend titles");
 
     results.push({ title: plan.title, prompt, url, cacheKey, isGameDev, latencyMs });
   }
@@ -133,7 +157,15 @@ async function runTests() {
   const editedKey = buildImageCacheKey({ ...TEST_PLANS[1], difficulty: "Advanced" });
   assert.notEqual(editedKey, csharpResult.cacheKey, "Editing difficulty must invalidate cache key");
 
-  console.log("ALL 10 LEARNING PLAN IMAGE PIPELINE TESTS PASSED");
+  // Verify UI/UX Design produces design-workspace visual prompt (wireframes/typography)
+  const uiuxResult = results[10];
+  assert.ok(/wireframe|typography|design system/i.test(uiuxResult.prompt), "UI/UX prompt must depict design visuals");
+
+  // Verify Molecular Biology produces biology/laboratory visual prompt
+  const bioResult = results[11];
+  assert.ok(/molecular|biology|laboratory/i.test(bioResult.prompt), "Biology prompt must depict biology visuals");
+
+  console.log(`ALL ${TEST_PLANS.length} LEARNING PLAN IMAGE PIPELINE TESTS PASSED`);
   console.log(JSON.stringify(results.map(r => ({
     title: r.title,
     cacheKey: r.cacheKey,
