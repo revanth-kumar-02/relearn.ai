@@ -698,16 +698,12 @@ export async function resolveReactDependencies(
     return await Promise.race([
       (async () => {
         const manifest = await getSandboxManifest();
-        const availableList = Object.entries(manifest.packages || {})
-          .map(([name, info]) => `${name} (${info.version})`)
-          .join(', ');
-
         const missing = required.filter((pkg) => !manifest.packages?.[pkg]);
         if (missing.length > 0) {
           return {
             bundles: [],
             resolved: [],
-            error: `Missing or unsupported package(s) in React sandbox: ${missing.map((m) => `"${m}"`).join(', ')}.\nAvailable packages: ${availableList || 'none'}.`,
+            error: `Unsupported or unavailable package(s): ${missing.map((m) => `"${m}"`).join(', ')}. These package(s) are not available in the current React runtime.`,
           };
         }
 

@@ -29,7 +29,6 @@ import { addActivity } from '../../services/api/dataService';
 import { triggerHaptic } from '../../utils/haptics';
 import {
   executeCode,
-  installPythonPackages,
   getLocalReactRuntime,
   getLocalTailwindCss,
   transpileReactCode,
@@ -91,21 +90,6 @@ const LANGUAGE_META: Record<PlaygroundLanguage, { label: string; runtimeLabel: s
 
 const PLAYGROUND_LANGUAGES = Object.keys(LANGUAGE_META) as PlaygroundLanguage[];
 
-const PYTHON_QUICK_PACKAGES = [
-  'numpy',
-  'pandas',
-  'matplotlib',
-  'seaborn',
-  'scipy',
-  'sympy',
-  'scikit-learn',
-  'networkx',
-  'beautifulsoup4',
-  'pillow',
-  'pydantic',
-  'pytest',
-] as const;
-
 interface ConsoleLog {
   id: string;
   type: 'log' | 'info' | 'warn' | 'error';
@@ -161,12 +145,6 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const [sqlResult, setSqlResult] = useState<any[] | null>(null);
   const [chartImages, setChartImages] = useState<string[]>([]);
   const [isRunning, setIsRunning] = useState(false);
-
-  // Python dependency management state (tracked from real Pyodide loadedPackages)
-  const [pyPkgInput, setPyPkgInput] = useState<string>('');
-  const [installedPyPackages, setInstalledPyPackages] = useState<string[]>([]);
-  const [isInstallingPyPkg, setIsInstallingPyPkg] = useState<boolean>(false);
-  const [pyInstallStatus, setPyInstallStatus] = useState<string | null>(null);
 
   // Automatic language detection state
   const [autoDetect, setAutoDetect] = useState<boolean>(true);
@@ -626,60 +604,6 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
     }
   };
 
-  const handleInstallPackages = async (rawList?: string) => {
-    const raw = (rawList ?? pyPkgInput).trim();
-    if (!raw || isInstallingPyPkg) return;
-    const pkgs = raw
-      .replace(/^!?\s*pip3?\s+install\s+/i, '')
-      .split(/[\s,]+/)
-      .map(s => s.trim())
-      .filter(Boolean);
-    if (pkgs.length === 0) return;
-
-    setActiveTab('console');
-    setIsInstallingPyPkg(true);
-    setPyInstallStatus(`Installing ${pkgs.join(', ')}...`);
-    setLogs(prev => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        type: 'info',
-        message: `[Pyodide] Installing packages: ${pkgs.join(', ')}`,
-        timestamp: new Date().toLocaleTimeString(),
-      },
-    ]);
-
-    const res = await installPythonPackages(pkgs, (progressMsg) => {
-      setPyInstallStatus(progressMsg);
-    });
-
-    if (res.loadedPackages.length > 0) {
-      setInstalledPyPackages(res.loadedPackages);
-    }
-
-    const newLogs: ConsoleLog[] = [];
-    if (res.installed.length > 0) {
-      newLogs.push({
-        id: crypto.randomUUID(),
-        type: 'log',
-        message: `[Pyodide] Ready: ${res.installed.join(', ')}`,
-        timestamp: new Date().toLocaleTimeString(),
-      });
-    }
-    for (const fail of res.failed) {
-      newLogs.push({
-        id: crypto.randomUUID(),
-        type: 'error',
-        message: `[Pyodide] Failed to install "${fail.name}": ${fail.error}`,
-        timestamp: new Date().toLocaleTimeString(),
-      });
-    }
-    setLogs(prev => [...prev, ...newLogs]);
-    setPyInstallStatus(null);
-    setIsInstallingPyPkg(false);
-    if (!rawList) setPyPkgInput('');
-  };
-
   const runCode = async () => {
     if (isRunning) return;
     triggerHaptic('medium');
@@ -947,9 +871,6 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
 
         if (result.images && result.images.length > 0) {
           setChartImages(result.images);
-        }
-        if (result.loadedPackages && result.loadedPackages.length > 0) {
-          setInstalledPyPackages(result.loadedPackages);
         }
 
         if (result.stdout) {
@@ -1373,82 +1294,6 @@ ${activeCode.slice(0, 4000)}
             </span>
             <span>{lineCount}L • {activeCode.length}C</span>
           </div>
-
-          {/* React Workspace Capabilities Bar */}
-          {language === 'react' && (
-            <div className="px-2.5 py-1.5 bg-stone-950/90 border-b border-stone-800/60 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono flex-shrink-0">
-              <div className="flex items-center gap-1.5">
-                <span className="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/50 text-cyan-300 font-semibold">
-                  ✓ Tailwind CSS
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-semibold">
-                  ✓ React 19
-                </span>
-              </div>
-              <span className="text-stone-400 truncate">
-                Packages: recharts · lucide-react · framer-motion · react-router-dom
-              </span>
-            </div>
-          )}
-
-          {/* Python Dependency Bar (separated from Python source code) */}
-          {language === 'python' && (
-            <div className="px-2.5 py-1.5 bg-stone-950/90 border-b border-stone-800/60 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono flex-shrink-0">
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-stone-400 font-semibold mr-0.5">Packages:</span>
-                {PYTHON_QUICK_PACKAGES.map((pkg) => {
-                  const isInstalled = installedPyPackages.some(
-                    (p) => p.toLowerCase() === pkg || (pkg === 'scikit-learn' && p.toLowerCase() === 'scikit_learn')
-                  );
-                  return (
-                    <button
-                      key={pkg}
-                      type="button"
-                      disabled={isInstallingPyPkg || isInstalled}
-                      onClick={() => handleInstallPackages(pkg)}
-                      title={isInstalled ? `${pkg} is installed in Pyodide` : `Install ${pkg} via Pyodide/micropip`}
-                      className={`px-1.5 py-0.5 rounded border transition-colors ${
-                        isInstalled
-                          ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300 cursor-default'
-                          : 'bg-stone-900 border-stone-800 text-stone-300 hover:border-primary hover:text-white disabled:opacity-50'
-                      }`}
-                    >
-                      {isInstalled ? `✓ ${pkg}` : `+ ${pkg}`}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={pyPkgInput}
-                  onChange={(e) => setPyPkgInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleInstallPackages();
-                    }
-                  }}
-                  placeholder="pkg1 pkg2..."
-                  aria-label="Python packages to install"
-                  className="w-28 bg-stone-900 border border-stone-800 text-stone-200 rounded px-1.5 py-0.5 text-[10px] outline-none focus:border-primary"
-                />
-                <button
-                  type="button"
-                  disabled={isInstallingPyPkg || !pyPkgInput.trim()}
-                  onClick={() => handleInstallPackages()}
-                  className="px-2 py-0.5 rounded bg-primary hover:bg-primary/90 text-white font-semibold disabled:opacity-40"
-                >
-                  {isInstallingPyPkg ? 'Installing...' : 'Install'}
-                </button>
-              </div>
-
-              {pyInstallStatus && (
-                <div className="w-full text-[10px] text-amber-300 truncate">{pyInstallStatus}</div>
-              )}
-            </div>
-          )}
 
           {/* Multi-File Tabs Bar (exclusively for HTML and React) */}
           {isMultiFileMode && (

@@ -100,7 +100,7 @@ async function handleRun(code: string, stdin = '') {
         stdout: '',
         stderr:
           `Line ${i + 1}: "${trimmed}" is a shell command, not valid Python syntax.\n` +
-          `Use the Python Packages bar above the editor to install packages (e.g. numpy, pandas, matplotlib, seaborn), then remove the pip line from your code.`,
+          `Remove the pip line and import supported packages directly in your Python code.`,
         exitCode: 2,
         images: [],
       });
@@ -109,6 +109,12 @@ async function handleRun(code: string, stdin = '') {
   }
 
   const pyodide = await getPyodide();
+  // Automatically resolve and load Pyodide-supported packages imported by user code
+  try {
+    await pyodide.loadPackagesFromImports(code);
+  } catch {
+    // Let Python execution report ModuleNotFoundError with full traceback if unavailable
+  }
   pyodide.globals.set('__relearn_stdin__', stdin);
   pyodide.globals.set('__relearn_code__', code);
 
