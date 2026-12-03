@@ -1,11 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import Icon from '../../../components/ui/Icon';
 import { QualityScore } from '../../../services/ai/qualityScoringService';
+import UserPlanOverview from './UserPlanOverview';
 
 interface PlanModerationPanelProps {
     plans: any[];
     planScores: Record<string, QualityScore>;
-    handleScorePlan: (plan: any) => void;
+    handleScorePlan: (plan: any) => Promise<void> | void;
     triggerHaptic: (type: any) => void;
 }
 
@@ -15,6 +16,20 @@ const PlanModerationPanel: React.FC<PlanModerationPanelProps> = ({
     handleScorePlan,
     triggerHaptic
 }) => {
+    const [selectedPlan, setSelectedPlan] = useState<any | null>(null);
+
+    if (selectedPlan) {
+        return (
+            <UserPlanOverview
+                selectedPlan={selectedPlan}
+                planScore={planScores[selectedPlan.id]}
+                onScorePlan={handleScorePlan}
+                onBack={() => setSelectedPlan(null)}
+                triggerHaptic={triggerHaptic}
+            />
+        );
+    }
+
     return (
         <div className="bg-white dark:bg-surface-dark rounded-[2.5rem] border border-border-light dark:border-border-dark shadow-xl shadow-black/[0.02] overflow-hidden">
             <div className="p-8 border-b border-border-light dark:border-border-dark flex justify-between items-center">
@@ -55,7 +70,10 @@ const PlanModerationPanel: React.FC<PlanModerationPanelProps> = ({
                                         </div>
                                     ) : (
                                         <button 
-                                            onClick={() => handleScorePlan(p)}
+                                            onClick={() => {
+                                                triggerHaptic('light');
+                                                setSelectedPlan(p);
+                                            }}
                                             className="text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-indigo-600 transition-colors flex items-center gap-1"
                                         >
                                             <Icon name="analytics" className="text-xs" />
@@ -64,7 +82,14 @@ const PlanModerationPanel: React.FC<PlanModerationPanelProps> = ({
                                     )}
                                 </td>
                                 <td className="px-8 py-5">
-                                    <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg text-slate-400 hover:text-indigo-600 transition-colors">
+                                    <button
+                                        onClick={() => {
+                                            triggerHaptic('light');
+                                            setSelectedPlan(p);
+                                        }}
+                                        title="View User Plan Overview"
+                                        className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg text-slate-400 hover:text-indigo-600 transition-colors"
+                                    >
                                         <Icon name="visibility" />
                                     </button>
                                 </td>

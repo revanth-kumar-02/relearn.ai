@@ -446,6 +446,60 @@ export const adminService = {
     }
   },
 
+  // Get detailed plan overview for admin (plan, creator profile, tasks, and recent activity)
+  getPlanOverview: async (planId: string, fallbackUserId?: string) => {
+    try {
+      const { data: planData, error: planError } = await supabase
+        .from('plans')
+        .select('*')
+        .eq('id', planId)
+        .maybeSingle();
+
+      if (planError) {
+        console.warn('[AdminService] Error fetching plan details:', planError);
+      }
+
+      const targetUserId = planData?.userId || fallbackUserId;
+
+      const [userRes, tasksRes, activityRes] = await Promise.all([
+        targetUserId
+          ? supabase
+              .from('users')
+              .select('id, name, email, avatar_url, created_at, last_active_at')
+              .eq('id', targetUserId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        supabase
+          .from('tasks')
+          .select('*')
+          .eq('planId', planId)
+          .order('dueDate', { ascending: true }),
+        targetUserId
+          ? supabase
+              .from('activity')
+              .select('*')
+              .eq('userId', targetUserId)
+              .order('time', { ascending: false })
+              .limit(10)
+          : Promise.resolve({ data: [], error: null })
+      ]);
+
+      if (userRes.error) console.warn('[AdminService] Error fetching plan creator:', userRes.error);
+      if (tasksRes.error) console.warn('[AdminService] Error fetching plan tasks:', tasksRes.error);
+      if (activityRes.error) console.warn('[AdminService] Error fetching user activity:', activityRes.error);
+
+      return {
+        plan: planData || null,
+        user: userRes.data || null,
+        tasks: tasksRes.data || [],
+        recentActivity: activityRes.data || []
+      };
+    } catch (err) {
+      console.error('[AdminService] Error in getPlanOverview:', err);
+      throw err;
+    }
+  },
+
   // Fetch Growth Data (Last 7 days)
   getGrowthData: async () => {
     try {
