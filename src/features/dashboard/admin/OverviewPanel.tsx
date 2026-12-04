@@ -6,6 +6,7 @@ import { GlobalStats, adminService } from '../../../services/api/adminService';
 import { marathonService } from '../../../services/api/marathonService';
 import { useToast } from '../../../contexts/ToastContext';
 import { subscribeToPresenceUpdates } from '../../../services/api/presenceService';
+import { getAdminTokenAnalytics, AdminTokenAnalytics } from '../../../services/ai/tokenUsageService';
 
 const AdminCharts = React.lazy(() => import('./AdminCharts'));
 
@@ -48,6 +49,9 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
         isLoading: true
     });
     const [realtimeOnlineCount, setRealtimeOnlineCount] = React.useState<number | null>(null);
+    const [tokenAnalytics, setTokenAnalytics] = React.useState<AdminTokenAnalytics | null>(null);
+    const [tokenAnalyticsError, setTokenAnalyticsError] = React.useState<boolean>(false);
+    const [showTokenBreakdown, setShowTokenBreakdown] = React.useState<boolean>(false);
 
     React.useEffect(() => {
         const unsubscribe = subscribeToPresenceUpdates({
@@ -55,6 +59,22 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
         });
         return unsubscribe;
     }, []);
+
+    React.useEffect(() => {
+        let active = true;
+        getAdminTokenAnalytics(stats?.apiUsage?.limit || 1_000_000)
+            .then((res) => {
+                if (!active) return;
+                setTokenAnalytics(res);
+                setTokenAnalyticsError(false);
+            })
+            .catch(() => {
+                if (active) setTokenAnalyticsError(true);
+            });
+        return () => {
+            active = false;
+        };
+    }, [stats?.apiUsage?.limit]);
 
     React.useEffect(() => {
         let isMounted = true;
@@ -142,35 +162,35 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
                 <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-6">
                     <KPICard 
                         label="Active Today (DAU)" 
-                        value={analytics?.dau || 0} 
+                        value={analytics ? (analytics.dau ?? 0) : '—'} 
                         icon="today" 
                         color="indigo" 
                         onClick={() => { setActiveTab('users'); setVerificationFilter('online'); }} 
                     />
                     <KPICard 
                         label="Active Weekly (WAU)" 
-                        value={analytics?.wau || 0} 
+                        value={analytics ? (analytics.wau ?? 0) : '—'} 
                         icon="date_range" 
                         color="purple" 
                         onClick={() => { setActiveTab('users'); setVerificationFilter('all'); }} 
                     />
                     <KPICard 
                         label="Active Monthly (MAU)" 
-                        value={analytics?.mau || 0} 
+                        value={analytics ? (analytics.mau ?? 0) : '—'} 
                         icon="calendar_month" 
                         color="emerald" 
                         onClick={() => { setActiveTab('users'); setVerificationFilter('all'); }} 
                     />
                     <KPICard 
                         label="Returning Users" 
-                        value={analytics?.returningUsers || 0} 
+                        value={analytics ? (analytics.returningUsers ?? 0) : '—'} 
                         icon="restart_alt" 
                         color="amber" 
                         onClick={() => { setActiveTab('users'); setVerificationFilter('returning'); }} 
                     />
                     <KPICard 
                         label="Retention Rate (D1)" 
-                        value={analytics?.retentionDay1 !== undefined ? `${Math.round(analytics.retentionDay1)}%` : '0%'} 
+                        value={analytics ? (analytics.retentionDay1 !== null && analytics.retentionDay1 !== undefined ? `${Math.round(analytics.retentionDay1)}%` : 'N/A') : '—'} 
                         icon="hourglass_empty" 
                         color="indigo" 
                         className="col-span-2 lg:col-span-1"
@@ -185,41 +205,119 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                {/* AI API Usage Card */}
+                {/* AI API Usage Card (Verified Provider Token Accounting) */}
                 <div className="lg:col-span-2 glass-card noise-overlay rounded-[2.5rem] p-8 border border-white/40 shadow-xl overflow-hidden relative group">
-                    <div className="flex items-center justify-between mb-6 relative z-10">
-                        <h3 className="text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-2 text-stone-500">
-                            <div className="w-8 h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center glow-primary">
-                                <Icon name="memory" className="text-indigo-600" />
-                            </div>
-                            Quantum Model Infrastructure
-                        </h3>
-                        <div className="flex flex-col items-end">
-                            <span className="text-2xl font-black tracking-tight tabular-nums">
-                                {stats?.apiUsage ? ((stats.apiUsage.used / stats.apiUsage.limit) * 100).toFixed(1) : 0}%
-                            </span>
-                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">
-                                Capacity Utilized
-                            </span>
-                        </div>
-                    </div>
+                    {(() => {
+                        const verifiedUsed = tokenAnalytics ? tokenAnalytics.verifiedTotalTokens : null;
+                        const limit = tokenAnalytics?.configuredLimit || stats?.apiUsage?.limit || 1_000_000;
+                        const utilizationPct = verifiedUsed !== null ? Math.min(100, (verifiedUsed / limit) * 100) : 0;
 
-                    <div className="space-y-4 relative z-10">
-                        <div className="h-6 w-full bg-stone-100 dark:bg-stone-800/50 rounded-full overflow-hidden p-1 border border-stone-200/50 dark:border-stone-700/50">
-                            <motion.div
-                                initial={{ width: 0 }}
-                                animate={{ width: stats?.apiUsage ? `${Math.min(100, (stats.apiUsage.used / stats.apiUsage.limit) * 100)}%` : '0%' }}
-                                className={`h-full rounded-full relative ${stats?.apiUsage && stats.apiUsage.used / stats.apiUsage.limit > 0.9 ? 'bg-red-500' : 'bg-gradient-to-r from-indigo-600 to-indigo-400'}`}
-                                transition={{ duration: 1.5, ease: "circOut" }}
-                            >
-                                <div className="absolute inset-0 bg-[length:20px_20px] bg-gradient-to-r from-white/10 to-transparent animate-[shimmer_2s_linear_infinite]" />
-                            </motion.div>
-                        </div>
-                        <div className="flex justify-between text-[9px] font-black uppercase tracking-widest text-slate-400">
-                            <span>{stats?.apiUsage?.used.toLocaleString()} Tokens Used</span>
-                            <span>Limit: {stats?.apiUsage?.limit.toLocaleString()}</span>
-                        </div>
-                    </div>
+                        return (
+                            <>
+                                <div className="flex items-center justify-between mb-6 relative z-10">
+                                    <div>
+                                        <h3 className="text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-2 text-stone-500">
+                                            <div className="w-8 h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center glow-primary">
+                                                <Icon name="memory" className="text-indigo-600" />
+                                            </div>
+                                            Quantum Model Infrastructure
+                                        </h3>
+                                        {tokenAnalytics?.trackingStartedAt && (
+                                            <p className="text-[9px] font-semibold text-slate-400 mt-1 ml-10">
+                                                Verified tracking since {new Date(tokenAnalytics.trackingStartedAt).toLocaleDateString()}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div className="flex flex-col items-end">
+                                        <span className="text-2xl font-black tracking-tight tabular-nums">
+                                            {tokenAnalyticsError ? 'N/A' : verifiedUsed !== null ? `${utilizationPct.toFixed(1)}%` : '—'}
+                                        </span>
+                                        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">
+                                            Capacity Utilized
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-4 relative z-10">
+                                    <div className="h-6 w-full bg-stone-100 dark:bg-stone-800/50 rounded-full overflow-hidden p-1 border border-stone-200/50 dark:border-stone-700/50">
+                                        <motion.div
+                                            initial={{ width: 0 }}
+                                            animate={{ width: `${utilizationPct}%` }}
+                                            className={`h-full rounded-full relative ${utilizationPct > 90 ? 'bg-red-500' : 'bg-gradient-to-r from-indigo-600 to-indigo-400'}`}
+                                            transition={{ duration: 1.5, ease: "circOut" }}
+                                        >
+                                            <div className="absolute inset-0 bg-[length:20px_20px] bg-gradient-to-r from-white/10 to-transparent animate-[shimmer_2s_linear_infinite]" />
+                                        </motion.div>
+                                    </div>
+                                    <div className="flex flex-wrap justify-between items-center gap-2 text-[9px] font-black uppercase tracking-widest text-slate-400">
+                                        <span>
+                                            {tokenAnalyticsError
+                                                ? 'Usage Unavailable'
+                                                : verifiedUsed !== null
+                                                ? `${verifiedUsed.toLocaleString()} Verified Tokens (${tokenAnalytics!.verifiedInputTokens.toLocaleString()} In · ${tokenAnalytics!.verifiedOutputTokens.toLocaleString()} Out)`
+                                                : 'Loading Verified Usage...'}
+                                        </span>
+                                        <div className="flex items-center gap-3">
+                                            <span>App Quota: {limit.toLocaleString()}</span>
+                                            {tokenAnalytics && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowTokenBreakdown((v) => !v)}
+                                                    className="text-indigo-600 dark:text-indigo-400 hover:underline"
+                                                >
+                                                    {showTokenBreakdown ? 'Hide Breakdown' : 'View Breakdown'}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {showTokenBreakdown && tokenAnalytics && (
+                                        <div className="pt-3 mt-3 border-t border-stone-200/60 dark:border-stone-800 grid grid-cols-1 sm:grid-cols-3 gap-4 text-[10px]">
+                                            <div>
+                                                <p className="font-black uppercase tracking-widest text-stone-500 mb-1.5">By Time</p>
+                                                <div className="space-y-1 text-slate-600 dark:text-stone-300 font-semibold">
+                                                    <div className="flex justify-between"><span>Today</span><span>{tokenAnalytics.byTime.today.toLocaleString()}</span></div>
+                                                    <div className="flex justify-between"><span>Last 7d</span><span>{tokenAnalytics.byTime.last7d.toLocaleString()}</span></div>
+                                                    <div className="flex justify-between"><span>Last 30d</span><span>{tokenAnalytics.byTime.last30d.toLocaleString()}</span></div>
+                                                    <div className="flex justify-between"><span>Requests (Failed)</span><span>{tokenAnalytics.totalRequests} ({tokenAnalytics.failedRequests})</span></div>
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <p className="font-black uppercase tracking-widest text-stone-500 mb-1.5">By Feature</p>
+                                                <div className="space-y-1 text-slate-600 dark:text-stone-300 font-semibold max-h-24 overflow-y-auto">
+                                                    {tokenAnalytics.byFeature.length === 0 ? (
+                                                        <p className="text-slate-400 italic">No recorded calls yet</p>
+                                                    ) : (
+                                                        tokenAnalytics.byFeature.map((f) => (
+                                                            <div key={f.feature} className="flex justify-between gap-2">
+                                                                <span className="truncate">{f.feature}</span>
+                                                                <span>{Number(f.total_tokens).toLocaleString()}</span>
+                                                            </div>
+                                                        ))
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <p className="font-black uppercase tracking-widest text-stone-500 mb-1.5">By Model</p>
+                                                <div className="space-y-1 text-slate-600 dark:text-stone-300 font-semibold max-h-24 overflow-y-auto">
+                                                    {tokenAnalytics.byModel.length === 0 ? (
+                                                        <p className="text-slate-400 italic">No recorded models yet</p>
+                                                    ) : (
+                                                        tokenAnalytics.byModel.map((m) => (
+                                                            <div key={m.model} className="flex justify-between gap-2">
+                                                                <span className="truncate">{m.model}</span>
+                                                                <span>{Number(m.total_tokens).toLocaleString()}</span>
+                                                            </div>
+                                                        ))
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </>
+                        );
+                    })()}
                 </div>
 
                 {/* New Registrations summary */}
@@ -315,6 +413,9 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
                                     const maxCount = analytics.featureUsage[0].count || 1;
                                     const percentage = (feat.count / maxCount) * 100;
                                     const [realtimeOnlineCount, setRealtimeOnlineCount] = React.useState<number | null>(null);
+    const [tokenAnalytics, setTokenAnalytics] = React.useState<AdminTokenAnalytics | null>(null);
+    const [tokenAnalyticsError, setTokenAnalyticsError] = React.useState<boolean>(false);
+    const [showTokenBreakdown, setShowTokenBreakdown] = React.useState<boolean>(false);
 
     React.useEffect(() => {
         const unsubscribe = subscribeToPresenceUpdates({
@@ -322,6 +423,22 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
         });
         return unsubscribe;
     }, []);
+
+    React.useEffect(() => {
+        let active = true;
+        getAdminTokenAnalytics(stats?.apiUsage?.limit || 1_000_000)
+            .then((res) => {
+                if (!active) return;
+                setTokenAnalytics(res);
+                setTokenAnalyticsError(false);
+            })
+            .catch(() => {
+                if (active) setTokenAnalyticsError(true);
+            });
+        return () => {
+            active = false;
+        };
+    }, [stats?.apiUsage?.limit]);
 
     return (
                                         <div key={idx} className="space-y-2">

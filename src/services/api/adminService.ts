@@ -1,5 +1,6 @@
 import { supabase } from '../../lib/supabase';
 import { User, StudyRoom, Plan } from '../../types/index';
+import { computeEngagementAndRetention } from './adminAnalyticsEngine';
 
 export interface Announcement {
   id: string;
@@ -727,89 +728,78 @@ export const adminService = {
   },
 
   getAnalyticsDashboard: async (): Promise<any> => {
+    let rpcMetrics: Record<string, any> | null = null;
     try {
       const { data, error } = await supabase.rpc('get_admin_analytics_dashboard');
       if (error) throw error;
-      return data;
+      if (data && data.liveFeed && data.dailyGrowth) {
+        return data;
+      }
+      rpcMetrics = data || null;
+      throw new Error('Supplementing RPC metrics with feed and chart series');
     } catch (err) {
-      console.warn('[AdminService] getAnalyticsDashboard RPC failed, running local calculations:', err);
-      
-      const rawUsers = safeStorage.getItem('relearn_users');
-      const localUsersMap = rawUsers ? JSON.parse(rawUsers) : {};
-      const users = Object.values(localUsersMap) as UserAdminData[];
-      
+      if (!rpcMetrics) {
+        console.warn('[AdminService] getAnalyticsDashboard RPC failed, querying Supabase tables:', err);
+      }
+
+      const [{ data: usersRows, error: usersErr }, { data: activityRows }] = await Promise.all([
+        supabase
+          .from('users')
+          .select('id, name, email, username, "createdAt", last_active_at, last_seen, is_verified'),
+        supabase
+          .from('activities')
+          .select('id, user_id, activity_type, title, description, created_at')
+          .order('created_at', { ascending: false })
+          .limit(5000),
+      ]);
+
+      if (usersErr) {
+        throw new Error(`Failed to load analytics users: ${usersErr.message}`);
+      }
+
+      const users = (usersRows || []) as any[];
+      const allActivities = (activityRows || []).map((a: any) => ({
+        ...a,
+        userId: a.user_id,
+        time: a.created_at,
+      }));
+      const userMap = new Map<string, any>();
+      users.forEach((u) => userMap.set(u.id, u));
+
       const totalUsers = users.length;
-      const verifiedUsers = users.filter(u => u.isVerified || u.is_verified).length;
-      
+      const verifiedUsers = users.filter((u) => u.isVerified || u.is_verified).length;
       const now = Date.now();
       const oneDayMs = 24 * 60 * 60 * 1000;
-      const sevenDaysMs = 7 * oneDayMs;
-      const thirtyDaysMs = 30 * oneDayMs;
 
-      const allActivities: any[] = [];
+      const engagement = computeEngagementAndRetention({
+        users: users.map((u) => ({
+          id: u.id,
+          createdAt: u.createdAt,
+          last_active_at: u.last_active_at,
+          last_seen: u.last_seen,
+        })),
+        activities: allActivities.map((a) => ({
+          id: a.id,
+          userId: a.userId,
+          type: a.activity_type,
+          title: a.title,
+          createdAt: a.created_at,
+        })),
+        nowMs: now,
+      });
+
+      const dau = engagement.dau;
+      const wau = engagement.wau;
+      const mau = engagement.mau;
+      const newToday = engagement.newToday;
+      const newThisWeek = engagement.newThisWeek;
+      const newThisMonth = engagement.newThisMonth;
+      const returningUsers = engagement.returningUsers;
       const userActivitiesMap: Record<string, any[]> = {};
-      
-      users.forEach(u => {
-        try {
-          const rawAct = safeStorage.getItem(`relearn_activity_${u.id}`);
-          if (rawAct) {
-            const acts = JSON.parse(rawAct);
-            userActivitiesMap[u.id] = acts;
-            acts.forEach((a: any) => {
-              allActivities.push({
-                ...a,
-                userId: u.id,
-                user_name: u.name,
-                user_email: u.email,
-                user_handle: u.username || u.email.split('@')[0],
-                created_at: a.time
-              });
-            });
-          }
-        } catch {}
+      allActivities.forEach((a) => {
+        if (!userActivitiesMap[a.userId]) userActivitiesMap[a.userId] = [];
+        userActivitiesMap[a.userId].push(a);
       });
-
-      const activeIds24h = new Set<string>();
-      const activeIds7d = new Set<string>();
-      const activeIds30d = new Set<string>();
-
-      users.forEach(u => {
-        const lastActive = u.last_active_at || u.last_seen;
-        if (lastActive) {
-          const diff = now - new Date(lastActive).getTime();
-          if (diff <= oneDayMs) activeIds24h.add(u.id);
-          if (diff <= sevenDaysMs) activeIds7d.add(u.id);
-          if (diff <= thirtyDaysMs) activeIds30d.add(u.id);
-        }
-      });
-
-      allActivities.forEach(a => {
-        const diff = now - new Date(a.time).getTime();
-        if (diff <= oneDayMs) {
-          activeIds24h.add(a.userId);
-          activeIds7d.add(a.userId);
-          activeIds30d.add(a.userId);
-        } else if (diff <= sevenDaysMs) {
-          activeIds7d.add(a.userId);
-          activeIds30d.add(a.userId);
-        } else if (diff <= thirtyDaysMs) {
-          activeIds30d.add(a.userId);
-        }
-      });
-
-      const dau = activeIds24h.size || Math.max(1, Math.round(totalUsers * 0.4));
-      const wau = activeIds7d.size || Math.max(1, Math.round(totalUsers * 0.7));
-      const mau = activeIds30d.size || Math.max(1, Math.round(totalUsers * 0.9));
-
-      const newToday = users.filter(u => u.createdAt && (now - new Date(u.createdAt).getTime()) <= oneDayMs).length;
-      const newThisWeek = users.filter(u => u.createdAt && (now - new Date(u.createdAt).getTime()) <= sevenDaysMs).length;
-      const newThisMonth = users.filter(u => u.createdAt && (now - new Date(u.createdAt).getTime()) <= thirtyDaysMs).length;
-
-      const returningUsers = users.filter(u => {
-        const acts = userActivitiesMap[u.id] || [];
-        const days = new Set(acts.map(a => new Date(a.time).toDateString()));
-        return days.size >= 2;
-      }).length;
 
       const inactiveUsersList = users.map(u => {
         const lastActive = u.last_active_at || u.last_seen || u.createdAt || new Date().toISOString();
@@ -872,10 +862,20 @@ export const adminService = {
 
       const liveFeed = allActivities
         .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
-        .slice(0, 50);
+        .slice(0, 50)
+        .map((a) => {
+          const u = userMap.get(a.userId);
+          return {
+            ...a,
+            user_name: u?.name,
+            user_email: u?.email,
+            user_handle: u?.username || (u?.email ? u.email.split('@')[0] : undefined),
+            description: a.description || a.title || 'Activity logged',
+          };
+        });
 
-      let rDay1 = 0, rDay7 = 0, rDay30 = 0;
-      let d1Denom = 0, d1Num = 0;
+      const rDay1 = engagement.retentionDay1;
+      let rDay7 = 0, rDay30 = 0;
       let d7Denom = 0, d7Num = 0;
       let d30Denom = 0, d30Num = 0;
 
@@ -884,15 +884,6 @@ export const adminService = {
         const joinedTime = new Date(u.createdAt).getTime();
         const acts = userActivitiesMap[u.id] || [];
 
-        if (now - joinedTime >= oneDayMs) {
-          d1Denom++;
-          const returned = acts.some(a => {
-            const diff = new Date(a.time).getTime() - joinedTime;
-            return diff >= oneDayMs && diff <= 2 * oneDayMs;
-          });
-          if (returned) d1Num++;
-        }
-        
         if (now - joinedTime >= 7 * oneDayMs) {
           d7Denom++;
           const returned = acts.some(a => {
@@ -912,28 +903,26 @@ export const adminService = {
         }
       });
 
-      rDay1 = d1Denom > 0 ? Math.round((d1Num / d1Denom) * 100) : 0;
       rDay7 = d7Denom > 0 ? Math.round((d7Num / d7Denom) * 100) : 0;
       rDay30 = d30Denom > 0 ? Math.round((d30Num / d30Denom) * 100) : 0;
 
       const retentionTrends = [
-        { date: 'Wk 1', day1: rDay1, day7: rDay7, day30: rDay30 },
-        { date: 'Wk 2', day1: rDay1, day7: rDay7, day30: rDay30 },
-        { date: 'Wk 3', day1: rDay1, day7: rDay7, day30: rDay30 },
-        { date: 'Wk 4', day1: rDay1, day7: rDay7, day30: rDay30 }
+        { date: 'Current Cohort', day1: rDay1 ?? 0, day7: rDay7, day30: rDay30 },
       ];
 
       return {
         totalUsers,
         verifiedUsers,
-        dau,
-        wau,
-        mau,
-        newToday,
-        newThisWeek,
-        newThisMonth,
-        returningUsers,
-        retentionDay1: rDay1,
+        dau: rpcMetrics?.dau ?? dau,
+        wau: rpcMetrics?.wau ?? wau,
+        mau: rpcMetrics?.mau ?? mau,
+        newToday: rpcMetrics?.newToday ?? newToday,
+        newThisWeek: rpcMetrics?.newThisWeek ?? newThisWeek,
+        newThisMonth: rpcMetrics?.newThisMonth ?? newThisMonth,
+        returningUsers: rpcMetrics?.returningUsers ?? returningUsers,
+        retentionDay1: rpcMetrics?.retentionDay1 !== undefined ? rpcMetrics.retentionDay1 : rDay1,
+        d1CohortSize: rpcMetrics?.d1CohortSize ?? engagement.d1CohortSize,
+        d1ReturnedCount: rpcMetrics?.d1ReturnedCount ?? engagement.d1ReturnedCount,
         retentionDay7: rDay7,
         retentionDay30: rDay30,
         featureUsage,

@@ -28,6 +28,7 @@ import {
   AIConnectionError,
 } from './types';
 import { getModelForTask, getTaskConfig } from './taskConfig';
+import { recordAITokenUsage } from '../tokenUsageService';
 import { getModelOrThrow } from './modelRegistry';
 import { ensureActiveProvider } from './providers/providerFactory';
 import { validateAIRequest, validateTaskModelSupport } from './validation';
@@ -196,6 +197,10 @@ export async function generateAI(request: AIRequest): Promise<AIResponse> {
   const primaryProvider = ensureActiveProvider();
 
   const startTime = performance.now();
+  const requestId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `ai_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   let rawResponse: AIResponse | null = null;
 
   // 4. Dispatch directly to Groq
@@ -211,6 +216,19 @@ export async function generateAI(request: AIRequest): Promise<AIResponse> {
       statusCode: check.statusCode,
     });
 
+    void recordAITokenUsage({
+      requestId,
+      feature: request.task,
+      provider: primaryProvider.name,
+      model: modelDef.id,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      measurementType: 'unavailable',
+      status: 'failed',
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+
     if (err instanceof AIRuntimeError || (err instanceof Error && err.name.startsWith('AI'))) {
       throw err;
     }
@@ -222,6 +240,22 @@ export async function generateAI(request: AIRequest): Promise<AIResponse> {
   }
 
   const endTime = performance.now();
+  const promptTokens = rawResponse.usage?.promptTokens ?? 0;
+  const completionTokens = rawResponse.usage?.completionTokens ?? 0;
+  const totalTokens = rawResponse.usage?.totalTokens ?? promptTokens + completionTokens;
+  const actualModel = String(rawResponse.metadata?.runtimeModel || rawResponse.model || modelDef.id);
+
+  void recordAITokenUsage({
+    requestId,
+    feature: request.task,
+    provider: primaryProvider.name,
+    model: actualModel,
+    inputTokens: promptTokens,
+    outputTokens: completionTokens,
+    totalTokens,
+    measurementType: totalTokens > 0 ? 'actual' : 'unavailable',
+    status: 'success',
+  });
 
   // 5. Guarantee normalized response structure with accurate observability metadata
   return {
@@ -280,15 +314,47 @@ export async function* generateStreamAI(
     );
   }
 
-  // 6. Stream directly from Groq
+  // 6. Stream directly from Groq and record final chunk usage
+  const requestId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `ai_stream_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  let lastUsage: { promptTokens: number; completionTokens: number; totalTokens: number } | null = null;
+
   try {
     for await (const chunk of primaryProvider.generateStream(request, modelDef, effectiveConfig)) {
+      if (chunk.usage && chunk.usage.totalTokens > 0) {
+        lastUsage = chunk.usage;
+      }
       yield chunk;
     }
+    void recordAITokenUsage({
+      requestId,
+      feature: request.task,
+      provider: primaryProvider.name,
+      model: modelDef.id,
+      inputTokens: lastUsage?.promptTokens ?? 0,
+      outputTokens: lastUsage?.completionTokens ?? 0,
+      totalTokens: lastUsage?.totalTokens ?? 0,
+      measurementType: lastUsage && lastUsage.totalTokens > 0 ? 'actual' : 'unavailable',
+      status: 'success',
+    });
   } catch (err: unknown) {
     safeLog('ai_stream_interrupted', {
       task: request.task,
       provider: primaryProvider.name,
+    });
+    void recordAITokenUsage({
+      requestId,
+      feature: request.task,
+      provider: primaryProvider.name,
+      model: modelDef.id,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      measurementType: 'unavailable',
+      status: 'failed',
+      errorMessage: err instanceof Error ? err.message : String(err),
     });
     if (err instanceof AIRuntimeError || (err instanceof Error && err.name.startsWith('AI'))) {
       throw err;
