@@ -6,6 +6,7 @@ import StudyTimer from './StudyTimer';
 import { generatePlanCoverImage } from '../../services/ai/imageService';
 import { createFallbackSVG } from '../../utils/createFallbackImage';
 import { exportPlanAsPDF } from '../../services/api/documentService';
+import { invitePeerToPlan } from '../../services/api/dataService';
 import Icon from '../../components/ui/Icon';
 import Skeleton from '../../components/ui/Skeleton';
 import { triggerHaptic } from '../../utils/haptics';
@@ -286,16 +287,30 @@ const PlanDetails: React.FC = () => {
       setShowInviteModal(true);
   };
 
-  const executeInvite = (identifier: string) => {
+  const executeInvite = async (identifier: string) => {
       if (!currentPlan) return;
       const currentMembers = currentPlan.teamMembers || [];
       if (currentMembers.includes(identifier)) {
           showToast("They are already in the team!", "info");
           return;
       }
-      const updatedMembers = [...currentMembers, identifier];
-      updatePlan(currentPlan.id, { teamMembers: updatedMembers });
-      showToast(`Invite sent to ${identifier}!`, "success");
+      try {
+          const res = await invitePeerToPlan(currentPlan.id, identifier);
+          if (res.status === 'not_found') {
+              showToast(res.message || `No registered user found for "${identifier}".`, "error");
+              return;
+          }
+          if (res.status === 'self') {
+              showToast(res.message || "You are already in this plan.", "info");
+              return;
+          }
+          const updatedMembers = res.teamMembers || [...currentMembers, res.invitedUserId || identifier];
+          updatePlan(currentPlan.id, { teamMembers: updatedMembers, isTeamPlan: true });
+          showToast(`Invite & notification sent to ${res.invitedName || identifier}!`, "success");
+      } catch (err: any) {
+          console.error('[PlanDetails] Peer invite failed:', err);
+          showToast(err?.message || "Failed to send collaborative invite.", "error");
+      }
   };
 
   const handleExportPDF = async () => {

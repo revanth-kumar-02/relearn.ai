@@ -193,6 +193,27 @@ export async function updatePlan(userId: string, planId: string, updates: Partia
   });
 }
 
+export interface PeerInviteResult {
+  status: 'ok' | 'not_found' | 'self';
+  invitedUserId?: string;
+  invitedName?: string;
+  teamMembers?: string[];
+  message?: string;
+}
+
+export async function invitePeerToPlan(planId: string, targetIdentifier: string): Promise<PeerInviteResult> {
+  const { data, error } = await supabase.rpc('invite_peer_to_plan', {
+    p_plan_id: planId,
+    p_target_identifier: targetIdentifier,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Failed to invite peer to plan.');
+  }
+
+  return (data as PeerInviteResult) || { status: 'not_found' };
+}
+
 export async function deletePlan(userId: string, planId: string): Promise<void> {
   const cached = lsGet<Plan[]>(`plans_${userId}`, []);
   lsSet(`plans_${userId}`, cached.filter((p) => p.id !== planId));
