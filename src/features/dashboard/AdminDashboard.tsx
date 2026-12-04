@@ -243,26 +243,29 @@ const AdminDashboard: React.FC = () => {
     }
 
     return (
-        <div className="p-6 space-y-8 max-w-7xl mx-auto">
+        <div className="px-1 py-3 sm:p-6 pb-28 md:pb-10 space-y-5 sm:space-y-8 max-w-7xl mx-auto w-full min-w-0">
             {/* Header */}
-            <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-2xl shadow-indigo-600/20">
-                        <Icon name="admin_panel_settings" className="text-3xl" />
+            <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6 min-w-0">
+                <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-2xl shadow-indigo-600/20 shrink-0">
+                        <Icon name="admin_panel_settings" className="text-2xl sm:text-3xl" />
                     </div>
-                    <div>
-                        <h1 className="text-3xl font-black tracking-tight">System Console</h1>
-                        <p className="text-xs font-black uppercase tracking-widest text-text-secondary-light">Real-time Node Active</p>
+                    <div className="min-w-0">
+                        <h1 className="text-2xl sm:text-3xl font-black tracking-tight truncate">System Console</h1>
+                        <p className="text-[10px] sm:text-xs font-black uppercase tracking-widest text-text-secondary-light">Real-time Node Active</p>
                     </div>
                 </div>
 
-                <nav className="flex items-center bg-white dark:bg-surface-dark p-2 rounded-2xl border border-border-light dark:border-border-dark shadow-sm overflow-x-auto no-scrollbar">
-                    <div className="flex items-center gap-2 px-1">
+                <nav
+                    aria-label="Admin sections"
+                    className="w-full lg:w-auto max-w-full bg-white dark:bg-surface-dark p-1.5 sm:p-2 rounded-2xl border border-border-light dark:border-border-dark shadow-sm overflow-x-auto no-scrollbar"
+                >
+                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-max">
                         {(['overview', 'users', 'plans', 'rooms', 'system'] as AdminTab[]).map(tab => (
                             <button
                                 key={tab}
                                 onClick={() => { setActiveTab(tab); triggerHaptic('light'); }}
-                                className={`px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all whitespace-nowrap ${
+                                className={`shrink-0 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-widest transition-all whitespace-nowrap ${
                                     activeTab === tab 
                                     ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20' 
                                     : 'text-text-secondary-light hover:text-indigo-600'
@@ -388,21 +391,21 @@ const AdminDashboard: React.FC = () => {
 
                     {/* Pagination (not applicable to Overview) */}
                     {activeTab !== 'overview' && totalPages > 1 && (
-                        <div className="mt-8 flex items-center justify-between bg-white dark:bg-surface-dark p-6 rounded-[2rem] border border-border-light dark:border-border-dark shadow-sm">
+                        <div className="mt-6 sm:mt-8 flex items-center justify-between gap-2 bg-white dark:bg-surface-dark p-3.5 sm:p-6 rounded-[1.75rem] sm:rounded-[2rem] border border-border-light dark:border-border-dark shadow-sm">
                             <button
                                 disabled={currentPage === 1}
                                 onClick={() => setCurrentPage(p => p - 1)}
-                                className="px-6 py-3 rounded-xl bg-slate-100 dark:bg-stone-800 text-xs font-black uppercase tracking-widest disabled:opacity-30 hover:bg-indigo-600 hover:text-white transition-all"
+                                className="px-3.5 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-slate-100 dark:bg-stone-800 text-[11px] sm:text-xs font-black uppercase tracking-widest disabled:opacity-30 hover:bg-indigo-600 hover:text-white transition-all"
                             >
                                 Previous
                             </button>
-                            <span className="text-xs font-black uppercase tracking-widest text-slate-400">
+                            <span className="text-[11px] sm:text-xs font-black uppercase tracking-widest text-slate-400 text-center">
                                 Page {currentPage} of {totalPages}
                             </span>
                             <button
                                 disabled={currentPage === totalPages}
                                 onClick={() => setCurrentPage(p => p + 1)}
-                                className="px-6 py-3 rounded-xl bg-slate-100 dark:bg-stone-800 text-xs font-black uppercase tracking-widest disabled:opacity-30 hover:bg-indigo-600 hover:text-white transition-all"
+                                className="px-3.5 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-slate-100 dark:bg-stone-800 text-[11px] sm:text-xs font-black uppercase tracking-widest disabled:opacity-30 hover:bg-indigo-600 hover:text-white transition-all"
                             >
                                 Next
                             </button>
@@ -423,10 +426,10 @@ const AdminDashboard: React.FC = () => {
                         <motion.div
                             initial={{ scale: 0.9, y: 20 }}
                             animate={{ scale: 1, y: 0 }}
-                            className="bg-white dark:bg-surface-dark rounded-[2.5rem] p-10 max-w-md w-full shadow-2xl border border-border-light dark:border-border-dark"
+                            className="bg-white dark:bg-surface-dark rounded-[2rem] sm:rounded-[2.5rem] p-6 sm:p-10 max-w-md w-full shadow-2xl border border-border-light dark:border-border-dark"
                         >
-                            <h2 className="text-2xl font-black tracking-tight mb-2">Delete Account?</h2>
-                            <p className="text-sm font-bold text-slate-400 mb-8 uppercase tracking-widest">Target: {deleteModalUser.email}</p>
+                            <h2 className="text-xl sm:text-2xl font-black tracking-tight mb-2">Delete Account?</h2>
+                            <p className="text-xs sm:text-sm font-bold text-slate-400 mb-6 sm:mb-8 uppercase tracking-widest break-all">Target: {deleteModalUser.email}</p>
                             
                             <textarea
                                 value={deleteReason}
@@ -452,7 +455,7 @@ const AdminDashboard: React.FC = () => {
                         initial={{ opacity: 0, y: 50 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0 }}
-                        className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[100]"
+                        className="fixed bottom-24 md:bottom-10 left-1/2 -translate-x-1/2 z-[100] w-[calc(100%-2rem)] max-w-md"
                     >
                         <div className={`px-6 py-4 rounded-2xl shadow-2xl border backdrop-blur-md flex items-center gap-3 ${
                             toast.type === 'success' ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white'

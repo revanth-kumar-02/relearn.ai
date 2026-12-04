@@ -1,5 +1,10 @@
-import { generateYouTubeSearchQuery, extractLessonTools, matchWordOrSymbol } from '../ai/youtubeQueryService';
+import { buildLocalYouTubeQuery, extractLessonTools, matchWordOrSymbol } from '../ai/youtubeQueryService';
 import { getAuthHeaders } from '../../utils/authUtils';
+import {
+  checkAndConsumeYouTubeQuota,
+  recordYouTubeQuotaEvent,
+  YOUTUBE_APP_QUOTA_BUDGET,
+} from './youtubeQuotaService';
 
 /**
  * YouTube requests are proxied through /api/youtube (Netlify Function in production,
@@ -44,7 +49,25 @@ export interface YouTubeVideo {
   relevanceTier: RelevanceTier;
   detectedLanguage?: string;
   isLanguageMatch?: boolean;
+  languageSource?: 'audio' | 'captions' | 'metadata' | 'unverified';
   videoId: string; // Raw YouTube video ID
+}
+
+export interface YouTubeSearchDiagnostics {
+  query: string;
+  languageCode: string;
+  languageLabel: string;
+  totalFetched: number;
+  passedLanguage: number;
+  passedRelevance: number;
+  rejectedByLanguage: number;
+  rejectedByRelevance: number;
+  topRejectionReason?: string;
+}
+
+export interface YouTubeSearchResult {
+  videos: YouTubeVideo[];
+  diagnostics: YouTubeSearchDiagnostics;
 }
 
 /** Internal type used during filter/rank before stripping internal keys */
@@ -55,6 +78,7 @@ interface RankedVideo extends YouTubeVideo {
 
 interface CachedResult {
   videos: YouTubeVideo[];
+  diagnostics?: YouTubeSearchDiagnostics;
   timestamp: number;
 }
 
@@ -87,6 +111,9 @@ interface YTVideoDetail {
     description: string;
     channelTitle: string;
     publishedAt: string;
+    defaultAudioLanguage?: string;
+    defaultLanguage?: string;
+    tags?: string[];
     thumbnails: {
       default?: { url: string };
       medium?: { url: string };
@@ -108,10 +135,12 @@ interface YTVideoDetailResponse {
 //  Constants
 // ═══════════════════════════════════════════════════════════════
 
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h cache validity
-const CACHE_PREFIX = 'relearn_videos_v5_';
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h cache validity for verified results
+const EMPTY_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2h cache validity for empty results to prevent repeat 100u searches
+const CACHE_PREFIX = 'relearn_videos_v6_';
+const TOPIC_CACHE_PREFIX = 'relearn_videos_topic_v6_';
 const MAX_RECOMMENDED_VIDEOS = 4;
-const FETCH_POOL_SIZE = 15; // Fetch candidate pool for educational evaluation
+const FETCH_POOL_SIZE = 20; // Single-search candidate pool for local educational evaluation
 
 // Minimum view count thresholds for educational credibility
 export const MIN_RECOMMENDED_VIEWS = 5000;       // Reject unvetted, low-confidence recordings (< 5,000 views)
@@ -372,20 +401,35 @@ export interface LanguageVerificationResult {
   isMatch: boolean;
   detectedScript: string;
   hasLanguageIndicator: boolean;
+  source?: 'audio' | 'captions' | 'metadata' | 'unverified';
 }
 
+export interface LanguageMetadataHints {
+  defaultAudioLanguage?: string;
+  defaultLanguage?: string;
+  tags?: string[];
+}
+
+const normalizeLangPrefix = (code?: string): string =>
+  (code || '').toLowerCase().trim().split(/[-_]/)[0];
+
 /**
- * Strictly verifies whether a video candidate is presented in the target language.
- * Checks Unicode character ranges and language indicator keywords in title, description, and channel.
+ * Verifies whether a video candidate is presented in the target language.
+ * Checks YouTube audio/caption language metadata, tags, Unicode script ranges,
+ * and language indicator keywords across title, description, and channel.
  */
 export const verifyLanguageMatch = (
   title: string,
   description: string,
   channelTitle: string,
-  targetLangCode: string
+  targetLangCode: string,
+  metadata?: LanguageMetadataHints
 ): LanguageVerificationResult => {
-  const lowerText = `${title} ${description} ${channelTitle}`.toLowerCase();
-  const titleAndDesc = `${title} ${description}`;
+  const tagsText = (metadata?.tags || []).join(' ');
+  const lowerText = `${title} ${description} ${channelTitle} ${tagsText}`.toLowerCase();
+  const titleAndDesc = `${title} ${description} ${tagsText}`;
+  const audioLang = normalizeLangPrefix(metadata?.defaultAudioLanguage);
+  const captionLang = normalizeLangPrefix(metadata?.defaultLanguage);
 
   // Unicode Indic & non-Latin script detection:
   const hasBengaliScript = /[\u0980-\u09FF]/.test(titleAndDesc);
@@ -396,17 +440,19 @@ export const verifyLanguageMatch = (
   const hasArabicUrduScript = /[\u0600-\u06FF]/.test(titleAndDesc);
   const hasCyrillicScript = /[\u0400-\u04FF]/.test(titleAndDesc);
 
-  // Spoken language keywords in title, description, or channel:
-  const hasBengaliKeyword = /\b(bangla|bengali|বাংলা|in bangla|in bengali|bangla tutorial)\b/i.test(lowerText);
-  const hasHindiKeyword = /\b(hindi|हिंदी|in hindi|hindi tutorial)\b/i.test(lowerText);
-  const hasTamilKeyword = /\b(tamil|தமிழ்|in tamil|tamil tutorial|tamilan)\b/i.test(lowerText);
-  const hasTeluguKeyword = /\b(telugu|తెలుగు|in telugu|telugu tutorial)\b/i.test(lowerText);
-  const hasMalayalamKeyword = /\b(malayalam|മലയാളം|in malayalam|malayalam tutorial)\b/i.test(lowerText);
-  const hasUrduKeyword = /\b(urdu|اردو|in urdu)\b/i.test(lowerText);
+  // Spoken language keywords in title, description, channel, or tags:
+  const hasBengaliKeyword = /\b(bangla|bengali|in bangla|in bengali|bangla tutorial)\b/i.test(lowerText) || /বাংলা/.test(lowerText);
+  const hasHindiKeyword = /\b(hindi|in hindi|hindi tutorial)\b/i.test(lowerText) || /हिंदी/.test(lowerText);
+  const hasTamilKeyword = /\b(tamil|tamizh|tamilan|in tamil|tamil tutorial)\b/i.test(lowerText) || /தமிழ்/.test(lowerText);
+  const hasTeluguKeyword = /\b(telugu|in telugu|telugu tutorial)\b/i.test(lowerText) || /తెలుగు/.test(lowerText);
+  const hasMalayalamKeyword = /\b(malayalam|in malayalam|malayalam tutorial)\b/i.test(lowerText) || /മലയാളം/.test(lowerText);
+  const hasUrduKeyword = /\b(urdu|in urdu)\b/i.test(lowerText) || /اردو/.test(lowerText);
 
-  // English validation: MUST be free of foreign non-Latin scripts and foreign language keywords
+  // English validation: MUST be free of foreign non-Latin scripts, foreign audio, and foreign language keywords
   if (!targetLangCode || targetLangCode === 'en') {
-    const isForeign = hasBengaliScript || hasBengaliKeyword ||
+    const isForeignAudio = Boolean(audioLang && audioLang !== 'en' && audioLang !== 'und' && audioLang !== 'zxx');
+    const isForeign = isForeignAudio ||
+                      hasBengaliScript || hasBengaliKeyword ||
                       hasDevanagariScript || hasHindiKeyword ||
                       hasTamilScript || hasTamilKeyword ||
                       hasTeluguScript || hasTeluguKeyword ||
@@ -415,7 +461,7 @@ export const verifyLanguageMatch = (
                       hasCyrillicScript;
 
     if (isForeign) {
-      let detected = 'foreign';
+      let detected = isForeignAudio ? audioLang : 'foreign';
       if (hasBengaliScript || hasBengaliKeyword) detected = 'bengali';
       else if (hasDevanagariScript || hasHindiKeyword) detected = 'hindi';
       else if (hasTamilScript || hasTamilKeyword) detected = 'tamil';
@@ -426,44 +472,101 @@ export const verifyLanguageMatch = (
       return {
         isMatch: false,
         detectedScript: detected,
-        hasLanguageIndicator: true
+        hasLanguageIndicator: true,
+        source: isForeignAudio ? 'audio' : 'metadata',
       };
     }
 
-    return { isMatch: true, detectedScript: 'latin', hasLanguageIndicator: true };
+    return {
+      isMatch: true,
+      detectedScript: 'latin',
+      hasLanguageIndicator: true,
+      source: audioLang === 'en' ? 'audio' : 'metadata',
+    };
+  }
+
+  // Direct YouTube Audio metadata match for target language
+  if (audioLang === targetLangCode) {
+    return {
+      isMatch: true,
+      detectedScript: targetLangCode,
+      hasLanguageIndicator: true,
+      source: 'audio',
+    };
+  }
+
+  const hasTargetSignal =
+    (targetLangCode === 'ta' && (hasTamilScript || hasTamilKeyword || captionLang === 'ta')) ||
+    (targetLangCode === 'hi' && (hasDevanagariScript || hasHindiKeyword || captionLang === 'hi')) ||
+    (targetLangCode === 'te' && (hasTeluguScript || hasTeluguKeyword || captionLang === 'te')) ||
+    (targetLangCode === 'ml' && (hasMalayalamScript || hasMalayalamKeyword || captionLang === 'ml')) ||
+    (targetLangCode === 'bn' && (hasBengaliScript || hasBengaliKeyword || captionLang === 'bn'));
+
+  if (audioLang && audioLang !== targetLangCode && audioLang !== 'und' && audioLang !== 'zxx' && !hasTargetSignal) {
+    return {
+      isMatch: false,
+      detectedScript: audioLang,
+      hasLanguageIndicator: false,
+      source: 'audio',
+    };
   }
 
   // Tamil (ta)
   if (targetLangCode === 'ta') {
-    const isMatch = hasTamilScript || hasTamilKeyword;
-    return { isMatch, detectedScript: hasTamilScript ? 'tamil' : 'latin', hasLanguageIndicator: hasTamilKeyword };
+    const isMatch = hasTamilScript || hasTamilKeyword || captionLang === 'ta';
+    return {
+      isMatch,
+      detectedScript: hasTamilScript ? 'tamil' : (captionLang === 'ta' ? 'ta' : 'latin'),
+      hasLanguageIndicator: hasTamilKeyword || hasTamilScript || captionLang === 'ta',
+      source: captionLang === 'ta' ? 'captions' : (isMatch ? 'metadata' : 'unverified'),
+    };
   }
 
   // Hindi (hi)
   if (targetLangCode === 'hi') {
-    const isMatch = hasDevanagariScript || hasHindiKeyword;
-    return { isMatch, detectedScript: hasDevanagariScript ? 'devanagari' : 'latin', hasLanguageIndicator: hasHindiKeyword };
+    const isMatch = hasDevanagariScript || hasHindiKeyword || captionLang === 'hi';
+    return {
+      isMatch,
+      detectedScript: hasDevanagariScript ? 'devanagari' : 'latin',
+      hasLanguageIndicator: hasHindiKeyword || hasDevanagariScript || captionLang === 'hi',
+      source: captionLang === 'hi' ? 'captions' : (isMatch ? 'metadata' : 'unverified'),
+    };
   }
 
   // Telugu (te)
   if (targetLangCode === 'te') {
-    const isMatch = hasTeluguScript || hasTeluguKeyword;
-    return { isMatch, detectedScript: hasTeluguScript ? 'telugu' : 'latin', hasLanguageIndicator: hasTeluguKeyword };
+    const isMatch = hasTeluguScript || hasTeluguKeyword || captionLang === 'te';
+    return {
+      isMatch,
+      detectedScript: hasTeluguScript ? 'telugu' : 'latin',
+      hasLanguageIndicator: hasTeluguKeyword || hasTeluguScript || captionLang === 'te',
+      source: captionLang === 'te' ? 'captions' : (isMatch ? 'metadata' : 'unverified'),
+    };
   }
 
   // Malayalam (ml)
   if (targetLangCode === 'ml') {
-    const isMatch = hasMalayalamScript || hasMalayalamKeyword;
-    return { isMatch, detectedScript: hasMalayalamScript ? 'malayalam' : 'latin', hasLanguageIndicator: hasMalayalamKeyword };
+    const isMatch = hasMalayalamScript || hasMalayalamKeyword || captionLang === 'ml';
+    return {
+      isMatch,
+      detectedScript: hasMalayalamScript ? 'malayalam' : 'latin',
+      hasLanguageIndicator: hasMalayalamKeyword || hasMalayalamScript || captionLang === 'ml',
+      source: captionLang === 'ml' ? 'captions' : (isMatch ? 'metadata' : 'unverified'),
+    };
   }
 
   // Bengali (bn)
   if (targetLangCode === 'bn') {
-    const isMatch = hasBengaliScript || hasBengaliKeyword;
-    return { isMatch, detectedScript: hasBengaliScript ? 'bengali' : 'latin', hasLanguageIndicator: hasBengaliKeyword };
+    const isMatch = hasBengaliScript || hasBengaliKeyword || captionLang === 'bn';
+    return {
+      isMatch,
+      detectedScript: hasBengaliScript ? 'bengali' : 'latin',
+      hasLanguageIndicator: hasBengaliKeyword || hasBengaliScript || captionLang === 'bn',
+      source: captionLang === 'bn' ? 'captions' : (isMatch ? 'metadata' : 'unverified'),
+    };
   }
 
-  return { isMatch: true, detectedScript: 'latin', hasLanguageIndicator: true };
+  return { isMatch: true, detectedScript: 'latin', hasLanguageIndicator: true, source: 'metadata' };
 };
 
 export const detectLanguage = (subject: string): string => {
@@ -576,7 +679,11 @@ export const classifyEducationalRelevance = (
   const lowerChannel = channelTitle.toLowerCase();
 
   const targetLang = context.preferredLanguage || getVideoLanguagePreference();
-  const langCheck = verifyLanguageMatch(title, description, channelTitle, targetLang);
+  const langCheck = verifyLanguageMatch(title, description, channelTitle, targetLang, {
+    defaultAudioLanguage: item.snippet.defaultAudioLanguage,
+    defaultLanguage: item.snippet.defaultLanguage,
+    tags: item.snippet.tags,
+  });
 
   // Strict Language Verification Gate: Rejects any video that violates language constraints
   if (!langCheck.isMatch) {
@@ -715,9 +822,10 @@ export const classifyEducationalRelevance = (
     }
   }
 
-  // 6. Popularity Gate (Reject unvetted / low-confidence recordings < 5,000 views)
+  // 6. Popularity Gate (Regional/non-English tutorials on specialized topics have smaller audiences)
   const viewCountRaw = parseInt(item.statistics?.viewCount || '0', 10);
-  if (viewCountRaw < MIN_RECOMMENDED_VIEWS) {
+  const minViewsForLang = targetLang && targetLang !== 'en' ? 500 : MIN_RECOMMENDED_VIEWS;
+  if (viewCountRaw < minViewsForLang) {
     return {
       score: 10,
       tier: 'RELATED_NOT_RELEVANT',
@@ -782,10 +890,10 @@ export const classifyEducationalRelevance = (
     hasToolMatch = true;
   }
 
-  // Educational Signal Bonuses (Title & Description)
-  if (/\b(tutorial|guide|walkthrough|crash course|how to|explained|explanation|install|installation|setup|configuring|configure)\b/i.test(lowerTitle)) {
+  // Educational Signal Bonuses (Title, Description, and regional language tutorial indicators)
+  if (/\b(tutorial|guide|walkthrough|crash course|how to|explained|explanation|install|installation|setup|configuring|configure|methods|methodology|techniques)\b/i.test(lowerTitle) || /(தமிழ்|தமிழில்|பயிற்சி|விளக்கம்|முழுமையாக)/.test(title)) {
     score += 15;
-  } else if (/\b(tutorial|guide|walkthrough|crash course|how to|explained|explanation|install|installation|setup|configuring|configure)\b/i.test(lowerDesc)) {
+  } else if (/\b(tutorial|guide|walkthrough|crash course|how to|explained|explanation|install|installation|setup|configuring|configure|methods|methodology)\b/i.test(lowerDesc) || /(தமிழ்|தமிழில்|பயிற்சி|விளக்கம்)/.test(description)) {
     score += 10;
   }
 
@@ -793,6 +901,11 @@ export const classifyEducationalRelevance = (
     score += 15;
   } else if (/\b(beginner|beginners|basics|step by step|101|introduction|intro|course)\b/i.test(lowerDesc)) {
     score += 10;
+  }
+
+  // Regional educational baseline when topic keywords match in title/description for non-English videos
+  if (targetLang && targetLang !== 'en' && langCheck.isMatch && matchedConcepts.length >= 2 && score < 60) {
+    score += 15;
   }
 
   // Established Popularity Bonus
@@ -807,7 +920,12 @@ export const classifyEducationalRelevance = (
   }
 
   // Penalties for entertainment / clickbait / gossip / unrelated media
-  if (/\b(reaction|drama|podcast|interview|news|vlog|salary|unboxing)\b/i.test(lowerTitle)) {
+  // Do not penalize "interview" when the lesson itself is about research/interviewing
+  const lessonAboutInterviewOrResearch = /\b(interview|research|user research|usability|ux)\b/i.test(cleanSubjectText);
+  const entertainmentRegex = lessonAboutInterviewOrResearch
+    ? /\b(reaction|drama|podcast|news|vlog|salary|unboxing)\b/i
+    : /\b(reaction|drama|podcast|interview|news|vlog|salary|unboxing)\b/i;
+  if (entertainmentRegex.test(lowerTitle)) {
     score -= 35;
   }
 
@@ -861,84 +979,100 @@ const buildCacheKey = (context: StructuredLessonContext): string => {
   const planScope = context.planId ? `p_${context.planId}_` : (context.planTitle ? `pt_${context.planTitle.slice(0, 20)}_` : '');
   const taskScope = context.taskId ? `t_${context.taskId}_` : '';
   const vidLang = context.preferredLanguage || getVideoLanguagePreference(context.userId);
-  const cleanLang = (context.subject && context.subject !== 'AI Generated' ? context.subject : detectLanguage(context.planTitle || '')).toLowerCase().trim().replace(/[^a-z0-9]/g, '_');
-  const cleanTopic = context.lessonTitle.toLowerCase().trim().replace(/[^a-z0-9]/g, '_');
+  const cleanLang = (context.subject && context.subject !== 'AI Generated' ? context.subject : detectLanguage(context.planTitle || '')).toLowerCase().trim().replace(/[^\p{L}\p{N}]/gu, '_');
+  const cleanTopic = context.lessonTitle.toLowerCase().trim().replace(/[^\p{L}\p{N}]/gu, '_');
   const tools = (context.requiredTools || []).join('_');
   return `${CACHE_PREFIX}${userScope}${planScope}${taskScope}${vidLang}_${cleanLang}_${cleanTopic}_${tools}`;
 };
 
-const memoryVideoCache = new Map<string, { videos: YouTubeVideo[]; timestamp: number }>();
+const buildTopicCacheKey = (context: StructuredLessonContext): string => {
+  const planScope = context.planId ? `p_${context.planId}_` : '';
+  const vidLang = context.preferredLanguage || getVideoLanguagePreference(context.userId);
+  const cleanTopic = context.lessonTitle.toLowerCase().trim().replace(/[^\p{L}\p{N}]/gu, '_');
+  const tools = (context.requiredTools || []).join('_');
+  return `${TOPIC_CACHE_PREFIX}${planScope}${vidLang}_${cleanTopic}_${tools}`;
+};
 
-const getCachedVideos = (context: StructuredLessonContext): YouTubeVideo[] | null => {
-  const key = buildCacheKey(context);
-  const mem = memoryVideoCache.get(key);
-  if (mem && (Date.now() - mem.timestamp) < CACHE_TTL_MS && mem.videos?.length > 0) {
-    // Re-verify cached videos to ensure no stale/polluted recommendations slip through
-    const valid = mem.videos.filter(v => {
-      const evalRes = classifyEducationalRelevance({
-        id: v.id,
-        snippet: {
-          title: v.title,
-          description: v.description,
-          channelTitle: v.channelTitle,
-          publishedAt: v.publishedAt,
-          thumbnails: { medium: { url: v.thumbnail } }
-        }
-      } as any, context);
-      return evalRes.isEligible;
-    });
-    if (valid.length > 0) return valid;
+const memoryVideoCache = new Map<string, CachedResult>();
+const inFlightYouTubeRequests = new Map<string, Promise<YouTubeSearchResult>>();
+
+const validateCachedEntry = (parsed: CachedResult, context: StructuredLessonContext): CachedResult | null => {
+  const ttl = parsed.videos?.length > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
+  if ((Date.now() - parsed.timestamp) >= ttl) return null;
+
+  if (!parsed.videos || parsed.videos.length === 0) {
+    return parsed.diagnostics ? { videos: [], diagnostics: parsed.diagnostics, timestamp: parsed.timestamp } : null;
   }
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed: CachedResult = JSON.parse(raw);
-      if ((Date.now() - parsed.timestamp) < CACHE_TTL_MS && parsed.videos?.length > 0) {
-        const valid = parsed.videos.filter(v => {
-          const evalRes = classifyEducationalRelevance({
-            id: v.id,
-            snippet: {
-              title: v.title,
-              description: v.description,
-              channelTitle: v.channelTitle,
-              publishedAt: v.publishedAt,
-              thumbnails: { medium: { url: v.thumbnail } }
-            }
-          } as any, context);
-          return evalRes.isEligible;
-        });
-        if (valid.length > 0) {
-          memoryVideoCache.set(key, { videos: valid, timestamp: parsed.timestamp });
-          return valid;
-        }
-      }
-    }
-  } catch { /* noop */ }
+
+  const targetLang = context.preferredLanguage || getVideoLanguagePreference(context.userId);
+  const valid = parsed.videos.filter(v => {
+    const langRes = verifyLanguageMatch(v.title, v.description || '', v.channelTitle || '', targetLang, {
+      defaultAudioLanguage: v.languageSource === 'audio' ? targetLang : undefined,
+      defaultLanguage: v.languageSource === 'captions' ? targetLang : undefined,
+    });
+    return langRes.isMatch;
+  });
+
+  if (valid.length > 0) {
+    return { videos: valid, diagnostics: parsed.diagnostics, timestamp: parsed.timestamp };
+  }
   return null;
 };
 
-const setCachedVideos = (context: StructuredLessonContext, videos: YouTubeVideo[]): void => {
-  if (!videos || videos.length === 0) return;
-  const key = buildCacheKey(context);
-  const data: CachedResult = { videos, timestamp: Date.now() };
-  memoryVideoCache.set(key, data);
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
-  } catch { /* quota limit */ }
+const getCachedVideoEntry = (context: StructuredLessonContext): CachedResult | null => {
+  const keys = [buildCacheKey(context), buildTopicCacheKey(context)];
+  for (const key of keys) {
+    const mem = memoryVideoCache.get(key);
+    if (mem) {
+      const checked = validateCachedEntry(mem, context);
+      if (checked) return checked;
+    }
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed: CachedResult = JSON.parse(raw);
+        const checked = validateCachedEntry(parsed, context);
+        if (checked) {
+          memoryVideoCache.set(key, checked);
+          return checked;
+        }
+      }
+    } catch { /* noop */ }
+  }
+  return null;
+};
+
+const setCachedVideos = (
+  context: StructuredLessonContext,
+  videos: YouTubeVideo[],
+  diagnostics?: YouTubeSearchDiagnostics
+): void => {
+  const data: CachedResult = { videos, diagnostics, timestamp: Date.now() };
+  const keys = [buildCacheKey(context), buildTopicCacheKey(context)];
+  for (const key of keys) {
+    memoryVideoCache.set(key, data);
+    try {
+      localStorage.setItem(key, JSON.stringify(data));
+    } catch { /* quota limit */ }
+  }
 };
 
 export const clearVideosCache = (topicOrContext: string | StructuredLessonContext, subject: string = '', userId?: string): void => {
   const context: StructuredLessonContext = typeof topicOrContext === 'object' && topicOrContext !== null
     ? topicOrContext
     : { lessonTitle: typeof topicOrContext === 'string' ? topicOrContext : '', subject, userId };
-  const key = buildCacheKey(context);
-  memoryVideoCache.delete(key);
+  const keys = [buildCacheKey(context), buildTopicCacheKey(context)];
+  for (const key of keys) {
+    memoryVideoCache.delete(key);
+    try {
+      localStorage.removeItem(key);
+    } catch { /* noop */ }
+  }
   try {
-    localStorage.removeItem(key);
-    // Also clear any legacy v3/v2/v1 keys if present
+    // Also clear any legacy v5..v1 keys if present
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith('relearn_videos_v3_') || k.startsWith('relearn_videos_v2_') || k.startsWith('relearn_videos_v1_'))) {
+      if (k && /^relearn_videos_v[1-5]_/.test(k)) {
         localStorage.removeItem(k);
       }
     }
@@ -984,6 +1118,16 @@ async function callYouTubeAPI(
 }
 
 const fetchFromYouTube = async (query: string, languageCode: string = 'en'): Promise<YTVideoDetail[]> => {
+  const searchQuota = await checkAndConsumeYouTubeQuota('search.list', YOUTUBE_APP_QUOTA_BUDGET);
+  if (!searchQuota.allowed) {
+    const err: any = new Error(
+      `Daily YouTube application budget (${YOUTUBE_APP_QUOTA_BUDGET} units) reached (${searchQuota.estimatedUnits} units used). Remaining reserve protects platform stability.`
+    );
+    err.status = 429;
+    err.reason = 'budgetExceeded';
+    throw err;
+  }
+
   const searchParams: Record<string, string> = {
     part: 'snippet',
     q: query,
@@ -997,16 +1141,40 @@ const fetchFromYouTube = async (query: string, languageCode: string = 'en'): Pro
     searchParams.relevanceLanguage = languageCode;
   }
 
-  const searchData = await callYouTubeAPI('search', searchParams);
+  let searchData: YTSearchResponse;
+  try {
+    searchData = await callYouTubeAPI('search', searchParams);
+  } catch (err: any) {
+    if (err?.status === 403 || err?.status === 429) {
+      recordYouTubeQuotaEvent('quota_error', err?.message);
+    }
+    throw err;
+  }
+
   if (!searchData.items?.length) return [];
 
-  const videoIds = searchData.items.map((item) => item.id.videoId).join(',');
-  const detailData = await callYouTubeAPI('videos', {
-    part: 'snippet,statistics',
-    id: videoIds,
-  });
+  const detailQuota = await checkAndConsumeYouTubeQuota('videos.list', YOUTUBE_APP_QUOTA_BUDGET);
+  if (!detailQuota.allowed) {
+    return searchData.items.map((item) => ({
+      id: item.id.videoId,
+      snippet: item.snippet,
+      statistics: { viewCount: String(MIN_RECOMMENDED_VIEWS) },
+    }));
+  }
 
-  return detailData.items || [];
+  const videoIds = searchData.items.map((item) => item.id.videoId).join(',');
+  try {
+    const detailData = await callYouTubeAPI('videos', {
+      part: 'snippet,statistics',
+      id: videoIds,
+    });
+    return detailData.items || [];
+  } catch (err: any) {
+    if (err?.status === 403 || err?.status === 429) {
+      recordYouTubeQuotaEvent('quota_error', err?.message);
+    }
+    throw err;
+  }
 };
 
 // ═══════════════════════════════════════════════════════════════
@@ -1014,31 +1182,54 @@ const fetchFromYouTube = async (query: string, languageCode: string = 'en'): Pro
 // ═══════════════════════════════════════════════════════════════
 
 /**
- * Stage 2: Evaluates all retrieved candidates against lesson objectives,
- * rejects unrelated content, enforces channel diversity, and ranks by relevance.
+ * Evaluates all retrieved candidates against lesson objectives,
+ * collects rejection diagnostics, enforces channel diversity, and ranks by relevance.
  */
-export const filterAndRankCandidates = (
+export const evaluateAndRankCandidates = (
   rawItems: YTVideoDetail[],
   context: StructuredLessonContext
-): YouTubeVideo[] => {
+): {
+  videos: YouTubeVideo[];
+  passedLanguage: number;
+  passedRelevance: number;
+  rejectedByLanguage: number;
+  rejectedByRelevance: number;
+  topRejectionReason?: string;
+} => {
   const ranked: RankedVideo[] = [];
   const seenIds = new Set<string>();
   const seenTitles = new Set<string>();
   const channelCounts = new Map<string, number>();
+  let passedLanguage = 0;
+  let passedRelevance = 0;
+  let rejectedByLanguage = 0;
+  let rejectedByRelevance = 0;
+  const rejectionReasons = new Map<string, number>();
 
   for (const item of rawItems) {
     if (!item.id || seenIds.has(item.id)) continue;
 
-    // Normalize title to prevent identical duplicate video uploads
-    const cleanTitle = item.snippet.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+    // Normalize title to prevent identical duplicate video uploads (preserving Unicode letters)
+    const cleanTitle = item.snippet.title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
     if (seenTitles.has(cleanTitle)) continue;
 
     const evalResult = classifyEducationalRelevance(item, context);
+    if (evalResult.isLanguageMatch) {
+      passedLanguage++;
+    } else {
+      rejectedByLanguage++;
+    }
 
     // Hard rejection gate: Discard any video not directly or conceptually relevant
     if (!evalResult.isEligible) {
+      if (evalResult.isLanguageMatch) {
+        rejectedByRelevance++;
+      }
+      rejectionReasons.set(evalResult.reason, (rejectionReasons.get(evalResult.reason) || 0) + 1);
       continue;
     }
+
+    passedRelevance++;
 
     // Channel diversity cap: Max 2 videos from any single channel
     const channel = item.snippet.channelTitle.toLowerCase();
@@ -1050,6 +1241,18 @@ export const filterAndRankCandidates = (
 
     seenIds.add(item.id);
     seenTitles.add(cleanTitle);
+
+    const langMeta = verifyLanguageMatch(
+      item.snippet.title,
+      item.snippet.description || '',
+      item.snippet.channelTitle,
+      context.preferredLanguage || getVideoLanguagePreference(),
+      {
+        defaultAudioLanguage: item.snippet.defaultAudioLanguage,
+        defaultLanguage: item.snippet.defaultLanguage,
+        tags: item.snippet.tags,
+      }
+    );
 
     ranked.push({
       id: item.id,
@@ -1064,26 +1267,29 @@ export const filterAndRankCandidates = (
       relevanceScore: evalResult.score,
       relevanceTier: evalResult.tier,
       isLanguageMatch: evalResult.isLanguageMatch,
+      languageSource: langMeta.source,
       _isEligible: true,
       _viewCountRaw: parseInt(item.statistics?.viewCount || '0', 10),
     });
   }
 
-  // Sort order:
-  // 1. Directly Relevant over Conceptually Relevant
-  // 2. High relevance score
-  // 3. Popularity tier preference (>= 50k > >= 10k > fallback)
-  // 4. View count as tie-breaker
-  return ranked
+  let topRejectionReason: string | undefined;
+  let topCount = 0;
+  for (const [reason, count] of rejectionReasons.entries()) {
+    if (count > topCount) {
+      topCount = count;
+      topRejectionReason = reason;
+    }
+  }
+
+  const videos = ranked
     .sort((a, b) => {
       if (a.relevanceTier === 'DIRECTLY_RELEVANT' && b.relevanceTier !== 'DIRECTLY_RELEVANT') return -1;
       if (b.relevanceTier === 'DIRECTLY_RELEVANT' && a.relevanceTier !== 'DIRECTLY_RELEVANT') return 1;
 
-      // Group into popularity tiers: 3 = Strong (50k+), 2 = Standard (10k+), 1 = Fallback (5k+)
       const aPopTier = a._viewCountRaw >= PREFERRED_VIEW_THRESHOLD ? 3 : (a._viewCountRaw >= ACCEPTABLE_VIEW_THRESHOLD ? 2 : 1);
       const bPopTier = b._viewCountRaw >= PREFERRED_VIEW_THRESHOLD ? 3 : (b._viewCountRaw >= ACCEPTABLE_VIEW_THRESHOLD ? 2 : 1);
 
-      // If relevance scores are close (within 15 points), prioritize higher credibility / popularity
       if (aPopTier !== bPopTier && Math.abs(a.relevanceScore - b.relevanceScore) < 15) {
         return bPopTier - aPopTier;
       }
@@ -1093,7 +1299,21 @@ export const filterAndRankCandidates = (
     })
     .slice(0, MAX_RECOMMENDED_VIDEOS)
     .map(({ _isEligible, _viewCountRaw, ...video }) => video);
+
+  return {
+    videos,
+    passedLanguage,
+    passedRelevance,
+    rejectedByLanguage,
+    rejectedByRelevance,
+    topRejectionReason,
+  };
 };
+
+export const filterAndRankCandidates = (
+  rawItems: YTVideoDetail[],
+  context: StructuredLessonContext
+): YouTubeVideo[] => evaluateAndRankCandidates(rawItems, context).videos;
 
 // ═══════════════════════════════════════════════════════════════
 //  ★  Main Export — fetchEducationalVideos
@@ -1103,11 +1323,11 @@ export const filterAndRankCandidates = (
  * Fetches educational YouTube videos for a specific lesson
  * within a learning plan using the Two-Stage Precision Pipeline.
  */
-export const fetchEducationalVideos = async (
+export const fetchEducationalVideosWithMeta = async (
   topicOrContext: string | StructuredLessonContext,
   subjectOrRandomize: string | boolean = '',
   randomize: boolean = false
-): Promise<YouTubeVideo[]> => {
+): Promise<YouTubeSearchResult> => {
   let context: StructuredLessonContext;
   let isRefresh = false;
 
@@ -1137,74 +1357,111 @@ export const fetchEducationalVideos = async (
   const targetLang = context.preferredLanguage || getVideoLanguagePreference();
   const targetLangLabel = getVideoLanguageLabel(targetLang);
 
-  // 1. Check cache first
+  // 1. Check cache first (both positive & negative cache entries)
   if (!isRefresh) {
-    const cached = getCachedVideos(context);
-    if (cached && cached.length > 0) {
-      return cached;
+    const cached = getCachedVideoEntry(context);
+    if (cached) {
+      recordYouTubeQuotaEvent('cache_hit');
+      return {
+        videos: cached.videos,
+        diagnostics: cached.diagnostics || {
+          query: '(cached)',
+          languageCode: targetLang,
+          languageLabel: targetLangLabel,
+          totalFetched: cached.videos.length,
+          passedLanguage: cached.videos.length,
+          passedRelevance: cached.videos.length,
+          rejectedByLanguage: 0,
+          rejectedByRelevance: 0,
+        },
+      };
     }
   } else {
-    clearVideosCache(context.lessonTitle, context.subject);
+    clearVideosCache(context);
   }
 
-  try {
-    // 2. Generate Context-Aware Search Query
-    const primaryQuery = await generateYouTubeSearchQuery(context, context.subject, '', targetLangLabel);
-    console.log(`[YouTube] Precision Query: "${primaryQuery}" (lang: ${targetLangLabel})`);
+  const requestKey = buildCacheKey(context);
+  const existingFlight = inFlightYouTubeRequests.get(requestKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
 
-    // 3. Stage 1: Candidate Pool Retrieval
-    let rawItems = await fetchFromYouTube(primaryQuery, targetLang);
-
-    // 4. Stage 2: Educational Relevance Classification & Gating
-    let results = filterAndRankCandidates(rawItems, context);
-
-    // 5. Fallback strategy if initial precision query returned insufficient eligible results
-    if (results.length < 2) {
-      const tool = context.requiredTools?.[0] || '';
-      const cleanTitle = context.lessonTitle.replace(/^(Day|Module|Week|Section|Lesson)\s*\d+[:\-]?\s*/i, '').trim();
-      const langSuffix = targetLang !== 'en' ? ` in ${targetLangLabel}` : '';
-
-      const fallbacks = [
-        tool ? `${tool} ${cleanTitle} tutorial${langSuffix}` : `${cleanTitle} tutorial${langSuffix}`,
-        tool ? `${tool} tutorial for beginners${langSuffix}` : `${cleanTitle} for beginners${langSuffix}`,
-      ];
-
-      for (const fbQuery of fallbacks) {
-        if (results.length >= 2) break;
-        console.log(`[YouTube] Targeted Fallback Query: "${fbQuery}"`);
-        const fbItems = await fetchFromYouTube(fbQuery, targetLang);
-        const fbResults = filterAndRankCandidates(fbItems, context);
-
-        const existingIds = new Set(results.map(v => v.id));
-        const newVideos = fbResults.filter(v => !existingIds.has(v.id));
-        results = [...results, ...newVideos].slice(0, MAX_RECOMMENDED_VIDEOS);
-      }
-    }
-
-    // 6. Cache only valid educational results
-    if (results.length > 0) {
-      setCachedVideos(context, results);
-    }
-
-    return results;
-  } catch (error: any) {
-    console.error('[YouTube] Recommendation Pipeline Error:', error);
-
-    // Fallback to expired cache if API is offline/rate-limited
+  const runSearch = (async (): Promise<YouTubeSearchResult> => {
+    recordYouTubeQuotaEvent('cache_miss');
     try {
-      const key = buildCacheKey(context);
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const cached: CachedResult = JSON.parse(raw);
-        if (cached.videos?.length > 0) {
-          console.log('[YouTube] Serving cached videos after API failure');
-          return cached.videos;
-        }
-      }
-    } catch { /* noop */ }
+      // 2. Generate Search Query Locally (0ms, 0 LLM calls)
+      const primaryQuery = buildLocalYouTubeQuery(context, context.subject, '', targetLangLabel);
+      console.log(`[YouTube] Single-Search Query: "${primaryQuery}" (lang: ${targetLangLabel})`);
 
-    throw error;
-  }
+      // 3. Stage 1: Single Candidate Pool Retrieval (1 search.list + 1 videos.list = 101 units)
+      const rawPool: YTVideoDetail[] = await fetchFromYouTube(primaryQuery, targetLang);
+
+      // 4. Stage 2: Local Language, Topic, & Educational Relevance Filtering (no extra API searches)
+      const evalSummary = evaluateAndRankCandidates(rawPool, context);
+      const diagnostics: YouTubeSearchDiagnostics = {
+        query: primaryQuery,
+        languageCode: targetLang,
+        languageLabel: targetLangLabel,
+        totalFetched: rawPool.length,
+        passedLanguage: evalSummary.passedLanguage,
+        passedRelevance: evalSummary.passedRelevance,
+        rejectedByLanguage: evalSummary.rejectedByLanguage,
+        rejectedByRelevance: evalSummary.rejectedByRelevance,
+        topRejectionReason: evalSummary.topRejectionReason,
+      };
+
+      // 5. Cache both positive (24h) and verified empty (2h) results to prevent repeat quota burn
+      setCachedVideos(context, evalSummary.videos, diagnostics);
+
+      return {
+        videos: evalSummary.videos,
+        diagnostics,
+      };
+    } catch (error: any) {
+      console.error('[YouTube] Recommendation Pipeline Error:', error);
+
+      // Fallback to expired cache if API is offline/rate-limited/budget-blocked
+      try {
+        const key = buildCacheKey(context);
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const cached: CachedResult = JSON.parse(raw);
+          if (cached.videos?.length > 0) {
+            console.log('[YouTube] Serving stale cached videos after API/quota guard');
+            return {
+              videos: cached.videos,
+              diagnostics: cached.diagnostics || {
+                query: '(stale-cache)',
+                languageCode: targetLang,
+                languageLabel: targetLangLabel,
+                totalFetched: cached.videos.length,
+                passedLanguage: cached.videos.length,
+                passedRelevance: cached.videos.length,
+                rejectedByLanguage: 0,
+                rejectedByRelevance: 0,
+              },
+            };
+          }
+        }
+      } catch { /* noop */ }
+
+      throw error;
+    } finally {
+      inFlightYouTubeRequests.delete(requestKey);
+    }
+  })();
+
+  inFlightYouTubeRequests.set(requestKey, runSearch);
+  return runSearch;
+};
+
+export const fetchEducationalVideos = async (
+  topicOrContext: string | StructuredLessonContext,
+  subjectOrRandomize: string | boolean = '',
+  randomize: boolean = false
+): Promise<YouTubeVideo[]> => {
+  const result = await fetchEducationalVideosWithMeta(topicOrContext, subjectOrRandomize, randomize);
+  return result.videos;
 };
 
 // ═══════════════════════════════════════════════════════════════

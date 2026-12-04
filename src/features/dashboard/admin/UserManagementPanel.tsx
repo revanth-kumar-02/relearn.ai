@@ -184,27 +184,172 @@ const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     };
 
     return (
-        <div className="bg-white dark:bg-surface-dark rounded-[2.5rem] border border-border-light dark:border-border-dark shadow-xl shadow-black/[0.02] overflow-hidden relative">
-            <div className="p-8 border-b border-border-light dark:border-border-dark flex justify-between items-center flex-wrap gap-4">
-                <h3 className="text-sm font-black uppercase tracking-widest flex items-center gap-2">
-                    <Icon name="people" className="text-indigo-600" />
-                    User Management
-                </h3>
+        <div className="bg-white dark:bg-surface-dark rounded-[2rem] sm:rounded-[2.5rem] border border-border-light dark:border-border-dark shadow-xl shadow-black/[0.02] overflow-hidden relative">
+            <div className="p-4 sm:p-8 border-b border-border-light dark:border-border-dark flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 sm:gap-4 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs sm:text-sm font-black uppercase tracking-widest flex items-center gap-2">
+                        <Icon name="people" className="text-indigo-600" />
+                        User Management
+                    </h3>
+                    <span className="sm:hidden text-[10px] font-black uppercase tracking-[0.2em] text-text-secondary-light">Total: {totalItems}</span>
+                </div>
 
-                <div className="flex items-center gap-4 flex-wrap">
-                    <div className="flex bg-gray-100 dark:bg-stone-800 rounded-xl p-1 overflow-x-auto no-scrollbar max-w-full">
-                        <button onClick={() => setVerificationFilter('all')} className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'all' ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500'}`}>All</button>
-                        <button onClick={() => setVerificationFilter('online')} className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'online' ? 'bg-white shadow-sm text-emerald-600' : 'text-slate-500'}`}>Online</button>
-                        <button onClick={() => setVerificationFilter('away')} className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'away' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500'}`}>Away</button>
-                        <button onClick={() => setVerificationFilter('offline')} className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'offline' ? 'bg-white shadow-sm text-slate-600 dark:text-stone-300' : 'text-slate-500'}`}>Offline</button>
-                        <button onClick={() => setVerificationFilter('returning')} className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'returning' ? 'bg-white shadow-sm text-amber-600' : 'text-slate-500'}`}>Returning</button>
-                        <button onClick={() => setVerificationFilter('recent')} className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'recent' ? 'bg-white shadow-sm text-purple-600' : 'text-slate-500'}`}>Recently Joined</button>
+                <div className="flex items-center gap-4 w-full sm:w-auto min-w-0">
+                    <div className="flex items-center gap-1 bg-gray-100 dark:bg-stone-800 rounded-xl p-1 overflow-x-auto no-scrollbar w-full sm:w-auto max-w-full">
+                        <button onClick={() => setVerificationFilter('all')} className={`shrink-0 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'all' ? 'bg-white dark:bg-stone-700 shadow-sm text-indigo-600' : 'text-slate-500'}`}>All</button>
+                        <button onClick={() => setVerificationFilter('online')} className={`shrink-0 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'online' ? 'bg-white dark:bg-stone-700 shadow-sm text-emerald-600' : 'text-slate-500'}`}>Online</button>
+                        <button onClick={() => setVerificationFilter('offline')} className={`shrink-0 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'offline' ? 'bg-white dark:bg-stone-700 shadow-sm text-slate-600 dark:text-stone-300' : 'text-slate-500'}`}>Offline</button>
+                        <button onClick={() => setVerificationFilter('returning')} className={`shrink-0 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'returning' ? 'bg-white dark:bg-stone-700 shadow-sm text-amber-600' : 'text-slate-500'}`}>Returning</button>
+                        <button onClick={() => setVerificationFilter('recent')} className={`shrink-0 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${verificationFilter === 'recent' ? 'bg-white dark:bg-stone-700 shadow-sm text-purple-600' : 'text-slate-500'}`}>Recently Joined</button>
                     </div>
-                    <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-secondary-light">Total: {totalItems}</span>
+                    <span className="hidden sm:inline shrink-0 text-[10px] font-black uppercase tracking-[0.2em] text-text-secondary-light">Total: {totalItems}</span>
                 </div>
             </div>
-            
-            <div className="overflow-x-auto">
+
+            {/* Mobile Stacked User Cards (< md) */}
+            <div className="md:hidden divide-y divide-border-light dark:divide-border-dark">
+                {users.length === 0 ? (
+                    <div className="px-4 py-14 text-center text-stone-500 dark:text-stone-400">
+                        <div className="flex flex-col items-center justify-center gap-2">
+                            <Icon name="person_search" className="text-4xl text-stone-300 dark:text-stone-600 mb-1" />
+                            <p className="text-sm font-bold text-stone-700 dark:text-stone-300">No users found</p>
+                            <p className="text-xs text-stone-400">No accounts match the current filter "{verificationFilter}".</p>
+                        </div>
+                    </div>
+                ) : (
+                    users.map((u, idx) => {
+                        const lastActive = liveTimestamps[u.id] || u.last_active_at || u.last_seen;
+                        const lastLogin = u.last_sign_in_at || u.last_login_at || u.last_login;
+                        const status = realtimeOnlineIds.has(u.id)
+                            ? {
+                                text: 'Online',
+                                dotColor: 'bg-emerald-500',
+                                textColor: 'text-emerald-600 dark:text-emerald-450',
+                                bgColor: 'bg-emerald-500/10',
+                                icon: '🟢'
+                              }
+                            : getStatusInfo(lastActive);
+                        return (
+                            <div key={u.id} className="p-4 space-y-3">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <div className="w-10 h-10 rounded-xl bg-indigo-600/10 text-indigo-600 flex items-center justify-center text-sm font-black shrink-0">
+                                            {u.name.charAt(0)}
+                                        </div>
+                                        <div onClick={() => handleOpenDetails(u)} className="cursor-pointer group min-w-0">
+                                            <div className="text-sm font-black tracking-tight group-hover:text-indigo-600 transition-colors truncate">{u.name}</div>
+                                            <div className="text-[11px] font-bold text-text-secondary-light truncate">@{u.username || u.email.split('@')[0]}</div>
+                                        </div>
+                                    </div>
+                                    <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shrink-0 ${status.bgColor}`}>
+                                        <span className={`w-2 h-2 rounded-full ${status.dotColor} ${status.text === 'Online' ? 'animate-pulse' : ''}`} />
+                                        <span className={`text-[10px] font-black uppercase tracking-wider ${status.textColor}`}>{status.text}</span>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2 bg-gray-50/70 dark:bg-stone-900/40 rounded-xl p-3 border border-border-light/60 dark:border-border-dark/60">
+                                    <div className="min-w-0">
+                                        <span className="block text-[9px] font-black uppercase tracking-widest text-slate-400">Last Active</span>
+                                        <span className="text-[11px] font-bold text-slate-700 dark:text-stone-300 break-words">{formatActiveTimestamp(lastActive)}</span>
+                                    </div>
+                                    <div className="min-w-0">
+                                        <span className="block text-[9px] font-black uppercase tracking-widest text-slate-400">Last Login</span>
+                                        <span className="text-[11px] font-bold text-slate-700 dark:text-stone-300 break-words">{formatLoginTimestamp(lastLogin)}</span>
+                                    </div>
+                                    <div className="col-span-2 pt-1 border-t border-border-light/50 dark:border-border-dark/50 flex items-center justify-between">
+                                        <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Joined</span>
+                                        <span className="text-[11px] font-bold text-slate-600 dark:text-stone-300">{formatShortDate(u.createdAt)}</span>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                    <div className="flex items-center gap-1.5">
+                                        <button
+                                            onClick={() => handleOpenDetails(u)}
+                                            className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg text-indigo-600 text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5"
+                                            title="View Details"
+                                        >
+                                            <Icon name="visibility" className="text-sm" />
+                                            View
+                                        </button>
+                                        {!u.is_verified && (
+                                            <>
+                                                <button
+                                                    onClick={() => handleForceVerify(u.id, u.email)}
+                                                    className="p-2 bg-green-50 dark:bg-green-900/20 rounded-lg text-green-600 transition-colors"
+                                                    title="Force Verify User"
+                                                    aria-label="Force Verify User"
+                                                >
+                                                    <Icon name="verified_user" className="text-base" />
+                                                </button>
+                                                <button
+                                                    onClick={() => handleResendConfirmation(u.email)}
+                                                    className="p-2 bg-orange-50 dark:bg-orange-900/20 rounded-lg text-orange-500 transition-colors"
+                                                    title="Resend Confirmation Email"
+                                                    aria-label="Resend Confirmation Email"
+                                                >
+                                                    <Icon name="mark_email_read" className="text-base" />
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                        <div className="relative">
+                                            <button 
+                                                onClick={() => setActiveActionMenu(activeActionMenu === u.id ? null : u.id)}
+                                                className={`p-2 rounded-lg transition-colors ${activeActionMenu === u.id ? 'bg-indigo-600 text-white' : 'text-slate-500 bg-gray-100 dark:bg-stone-800 hover:text-indigo-600'}`}
+                                                aria-label="More Actions"
+                                            >
+                                                <Icon name="more_vert" className="text-base" />
+                                            </button>
+                                            {activeActionMenu === u.id && (
+                                                <>
+                                                    <div className="fixed inset-0 z-10" onClick={() => setActiveActionMenu(null)} />
+                                                    <div className={`absolute right-0 w-48 max-w-[calc(100vw-2rem)] bg-white dark:bg-stone-900 rounded-2xl shadow-2xl border border-border-light dark:border-border-dark py-2 z-20 overflow-hidden ${
+                                                        idx > users.length - 3 ? 'bottom-full mb-2' : 'top-full mt-2'
+                                                    }`}>
+                                                        <button onClick={() => { handleOpenDetails(u); setActiveActionMenu(null); }} className="w-full px-4 py-2 text-left text-xs font-bold hover:bg-gray-50 dark:hover:bg-white/5 flex items-center gap-2">
+                                                            <Icon name="info" className="text-sm text-blue-500" />
+                                                            View Details
+                                                        </button>
+                                                        <button onClick={() => { handlePasswordReset(u.email); setActiveActionMenu(null); }} className="w-full px-4 py-2 text-left text-xs font-bold hover:bg-gray-50 dark:hover:bg-white/5 flex items-center gap-2">
+                                                            <Icon name="lock_reset" className="text-sm text-indigo-500" />
+                                                            Reset Password
+                                                        </button>
+                                                        <button onClick={() => { handleRoleChange(u.id, u.role === 'admin' ? 'user' : 'admin'); setActiveActionMenu(null); }} className="w-full px-4 py-2 text-left text-xs font-bold hover:bg-gray-50 dark:hover:bg-white/5 flex items-center gap-2">
+                                                            <Icon name="shield" className="text-sm text-purple-500" />
+                                                            {u.role === 'admin' ? 'Demote to User' : 'Make Admin'}
+                                                        </button>
+                                                        <button onClick={() => { window.location.href = `mailto:${u.email}`; setActiveActionMenu(null); }} className="w-full px-4 py-2 text-left text-xs font-bold hover:bg-gray-50 dark:hover:bg-white/5 flex items-center gap-2">
+                                                            <Icon name="mail" className="text-sm text-emerald-500" />
+                                                            Contact User
+                                                        </button>
+                                                    </div>
+                                                </>
+                                            )}
+                                        </div>
+
+                                        {u.role !== 'admin' && (
+                                            <button
+                                                onClick={() => setDeleteModalUser(u)}
+                                                className="p-2 bg-red-50 dark:bg-red-900/20 rounded-lg text-red-600 transition-colors"
+                                                title="Delete User"
+                                                aria-label="Delete User"
+                                            >
+                                                <Icon name="delete" className="text-base" />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })
+                )}
+            </div>
+
+            {/* Desktop & Tablet Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left">
                     <thead>
                         <tr className="bg-gray-50/50 dark:bg-stone-900/50">

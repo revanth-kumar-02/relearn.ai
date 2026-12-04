@@ -7,6 +7,7 @@ import { marathonService } from '../../../services/api/marathonService';
 import { useToast } from '../../../contexts/ToastContext';
 import { subscribeToPresenceUpdates } from '../../../services/api/presenceService';
 import { getAdminTokenAnalytics, AdminTokenAnalytics } from '../../../services/ai/tokenUsageService';
+import { getAdminYouTubeQuotaStats, YouTubeQuotaStats } from '../../../services/api/youtubeQuotaService';
 
 const AdminCharts = React.lazy(() => import('./AdminCharts'));
 
@@ -52,6 +53,8 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
     const [tokenAnalytics, setTokenAnalytics] = React.useState<AdminTokenAnalytics | null>(null);
     const [tokenAnalyticsError, setTokenAnalyticsError] = React.useState<boolean>(false);
     const [showTokenBreakdown, setShowTokenBreakdown] = React.useState<boolean>(false);
+    const [ytQuota, setYtQuota] = React.useState<YouTubeQuotaStats | null>(null);
+    const [ytQuotaError, setYtQuotaError] = React.useState<boolean>(false);
 
     React.useEffect(() => {
         const unsubscribe = subscribeToPresenceUpdates({
@@ -70,6 +73,15 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
             })
             .catch(() => {
                 if (active) setTokenAnalyticsError(true);
+            });
+        getAdminYouTubeQuotaStats()
+            .then((res) => {
+                if (!active) return;
+                setYtQuota(res);
+                setYtQuotaError(false);
+            })
+            .catch(() => {
+                if (active) setYtQuotaError(true);
             });
         return () => {
             active = false;
@@ -346,6 +358,53 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
                 </div>
             </div>
 
+            {/* YouTube Data API Quota Visibility (Internal Estimate) */}
+            <div className="glass-card noise-overlay rounded-[2rem] sm:rounded-[2.5rem] p-5 sm:p-8 border border-white/40 dark:border-stone-850 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                    <div>
+                        <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-stone-500 flex items-center gap-2">
+                            <Icon name="smart_display" className="text-rose-500 text-sm" />
+                            YouTube Data API Quota (Internal Estimate)
+                        </h3>
+                        <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                            Tracked internally per UTC day ({ytQuota?.appBudget ?? 700}u app budget / {ytQuota?.dailyLimit ?? 1000}u limit, {ytQuota?.safetyReserve ?? 300}u safety reserve) — not live Google Cloud telemetry.
+                        </p>
+                    </div>
+                    <span className="text-xs font-black text-slate-700 dark:text-stone-200 tabular-nums shrink-0">
+                        {ytQuotaError ? 'Unavailable' : ytQuota ? `${ytQuota.estimatedUnits} / ${ytQuota.appBudget} units` : 'Loading...'}
+                    </span>
+                </div>
+
+                {ytQuota && !ytQuotaError && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                        <div className="p-3 rounded-2xl bg-slate-50/80 dark:bg-stone-900/50 border border-border-light/60 dark:border-border-dark/60">
+                            <div className="text-base font-black text-indigo-600 tabular-nums">{ytQuota.remainingBudget}</div>
+                            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-0.5">Remaining Budget</div>
+                        </div>
+                        <div className="p-3 rounded-2xl bg-slate-50/80 dark:bg-stone-900/50 border border-border-light/60 dark:border-border-dark/60">
+                            <div className="text-base font-black text-slate-800 dark:text-white tabular-nums">{ytQuota.searchCalls}</div>
+                            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-0.5">search.list (100u)</div>
+                        </div>
+                        <div className="p-3 rounded-2xl bg-slate-50/80 dark:bg-stone-900/50 border border-border-light/60 dark:border-border-dark/60">
+                            <div className="text-base font-black text-slate-800 dark:text-white tabular-nums">{ytQuota.videoDetailCalls}</div>
+                            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-0.5">videos.list (1u)</div>
+                        </div>
+                        <div className="p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/50 dark:border-emerald-900/30">
+                            <div className="text-base font-black text-emerald-600 tabular-nums">{ytQuota.cacheHits} / {ytQuota.cacheMisses}</div>
+                            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-0.5">Cache Hit / Miss</div>
+                        </div>
+                        <div className="p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-900/30">
+                            <div className="text-base font-black text-amber-600 tabular-nums">{ytQuota.blockedRequests}</div>
+                            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-0.5">Guard Blocked</div>
+                        </div>
+                        <div className="p-3 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200/50 dark:border-rose-900/30">
+                            <div className="text-base font-black text-rose-600 tabular-nums">{ytQuota.quotaErrors}</div>
+                            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-0.5">Provider Errors</div>
+                        </div>
+                    </div>
+                )}
+            </div>
+
             {/* Charts Row */}
             <React.Suspense fallback={
                 <div className="h-64 flex items-center justify-center glass-card noise-overlay rounded-[2.5rem]">
@@ -416,6 +475,8 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
     const [tokenAnalytics, setTokenAnalytics] = React.useState<AdminTokenAnalytics | null>(null);
     const [tokenAnalyticsError, setTokenAnalyticsError] = React.useState<boolean>(false);
     const [showTokenBreakdown, setShowTokenBreakdown] = React.useState<boolean>(false);
+    const [ytQuota, setYtQuota] = React.useState<YouTubeQuotaStats | null>(null);
+    const [ytQuotaError, setYtQuotaError] = React.useState<boolean>(false);
 
     React.useEffect(() => {
         const unsubscribe = subscribeToPresenceUpdates({
@@ -434,6 +495,15 @@ const OverviewPanel: React.FC<OverviewPanelProps> = ({ stats, growthData, analyt
             })
             .catch(() => {
                 if (active) setTokenAnalyticsError(true);
+            });
+        getAdminYouTubeQuotaStats()
+            .then((res) => {
+                if (!active) return;
+                setYtQuota(res);
+                setYtQuotaError(false);
+            })
+            .catch(() => {
+                if (active) setYtQuotaError(true);
             });
         return () => {
             active = false;

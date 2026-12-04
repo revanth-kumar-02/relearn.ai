@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  fetchEducationalVideos, 
+  fetchEducationalVideosWithMeta, 
   clearVideosCache, 
   YouTubeVideo, 
+  YouTubeSearchDiagnostics,
   StructuredLessonContext, 
   RelevanceTier,
   getVideoLanguageLabel,
@@ -32,6 +33,7 @@ const VideoResources: React.FC<VideoResourcesProps> = ({
   context 
 }) => {
   const [videos, setVideos] = useState<YouTubeVideo[]>([]);
+  const [diagnostics, setDiagnostics] = useState<YouTubeSearchDiagnostics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorCategory, setErrorCategory] = useState<ErrorCategory>('general');
@@ -40,34 +42,43 @@ const VideoResources: React.FC<VideoResourcesProps> = ({
   // Read current video language from global context so we re-fetch when user changes it in Settings
   const { videoLanguage, updateVideoLanguage } = useData();
 
+  const planId = context?.planId;
+  const taskId = context?.taskId;
+  const planTitle = context?.planTitle;
+  const userId = context?.userId;
+  const tagsKey = (tags || []).join('|');
+
   const loadVideos = useCallback(async (isRefresh = false) => {
     if (!topic) return;
     setLoading(true);
     setError(null);
     setLoaded(false);
 
-    // Build or use full structured context
+    // Build stable structured context from primitive dependencies
     const structuredContext: StructuredLessonContext = {
-      planId: context?.planId,
-      taskId: context?.taskId,
-      planTitle: context?.planTitle,
+      planId,
+      taskId,
+      planTitle,
       lessonTitle: topic,
       subject: subject || '',
       learningObjective: learningObjective || '',
       lessonDescription: lessonDescription || '',
       difficulty: difficulty || 'Beginner',
-      tags: tags || [],
-      ...context,
-      preferredLanguage: videoLanguage || context?.preferredLanguage || getVideoLanguagePreference(),
-      userId: context?.userId,
+      tags: tagsKey ? tagsKey.split('|') : [],
+      preferredLanguage: videoLanguage || getVideoLanguagePreference(userId),
+      userId,
     };
 
     try {
-      const results = await fetchEducationalVideos(structuredContext, isRefresh);
-      setVideos(results);
+      const result = await fetchEducationalVideosWithMeta(structuredContext, isRefresh);
+      setVideos(result.videos);
+      setDiagnostics(result.diagnostics);
     } catch (err: any) {
       console.error('Failed to load videos', err);
-      if (err.reason === 'quotaExceeded' || err.status === 403 || err.message?.toLowerCase().includes('quota')) {
+      if (err.reason === 'budgetExceeded') {
+        setErrorCategory('quota');
+        setError(err.message || 'Daily YouTube application budget reached. Cached recommendations remain available.');
+      } else if (err.reason === 'quotaExceeded' || err.status === 403 || err.status === 429 || err.message?.toLowerCase().includes('quota')) {
         setErrorCategory('quota');
         setError('YouTube search quota has been reached for today. Video mentorship will resume tomorrow.');
       } else if (err.status === 400 || err.message?.toLowerCase().includes('api key') || err.message?.includes('API_KEY_INVALID')) {
@@ -81,7 +92,7 @@ const VideoResources: React.FC<VideoResourcesProps> = ({
       setLoading(false);
       requestAnimationFrame(() => setLoaded(true));
     }
-  }, [topic, subject, learningObjective, lessonDescription, difficulty, tags, context, videoLanguage]);
+  }, [topic, subject, learningObjective, lessonDescription, difficulty, tagsKey, planId, taskId, planTitle, userId, videoLanguage]);
 
   useEffect(() => {
     loadVideos();
@@ -153,6 +164,23 @@ const VideoResources: React.FC<VideoResourcesProps> = ({
   if (videos.length === 0) {
     const currentLangLabel = getVideoLanguageLabel(videoLanguage);
     const isNonEnglish = videoLanguage && videoLanguage !== 'en';
+    const totalFetched = diagnostics?.totalFetched ?? 0;
+    const rejectedByLang = diagnostics?.rejectedByLanguage ?? 0;
+    const rejectedByRel = diagnostics?.rejectedByRelevance ?? 0;
+
+    let emptyDescription = isNonEnglish
+      ? `No verified ${currentLangLabel} tutorials directly teach "${topic}". We strictly filter out generic or mismatched videos to preserve curriculum focus.`
+      : `All available videos failed our strict educational relevance filter for "${topic}". We reject general filler to protect your study time.`;
+
+    if (diagnostics) {
+      if (totalFetched === 0) {
+        emptyDescription = `YouTube returned 0 candidate videos for "${topic}" in ${currentLangLabel}. Try retrying or searching in English.`;
+      } else if (rejectedByLang > 0 && rejectedByRel === 0) {
+        emptyDescription = `Evaluated ${totalFetched} candidate videos for "${topic}", but none passed ${currentLangLabel} language verification (audio/captions/metadata).`;
+      } else if (rejectedByRel > 0) {
+        emptyDescription = `Found ${diagnostics.passedLanguage} ${currentLangLabel} candidate(s) out of ${totalFetched}, but none met strict curriculum relevance for "${topic}".`;
+      }
+    }
 
     return (
       <div className="p-8 text-center bg-stone-50 dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 space-y-3">
@@ -160,15 +188,13 @@ const VideoResources: React.FC<VideoResourcesProps> = ({
           verified
         </span>
         <h3 className="font-bold text-sm text-stone-800 dark:text-stone-200">
-          Strict Educational Relevance Filter
+          {totalFetched === 0 && diagnostics ? 'No Search Results Found' : 'Strict Educational Relevance Filter'}
         </h3>
         <p className="text-stone-500 text-xs max-w-md mx-auto leading-relaxed">
-          {isNonEnglish
-            ? `No verified ${currentLangLabel} tutorials directly teach "${topic}". We strictly filter out generic or mismatched videos to preserve curriculum focus.`
-            : `All available videos failed our strict educational relevance filter for "${topic}". We reject general filler to protect your study time.`}
+          {emptyDescription}
         </p>
 
-        <div className="flex items-center justify-center gap-3 pt-2">
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           {isNonEnglish && (
             <button
               onClick={() => updateVideoLanguage('en')}
@@ -180,7 +206,15 @@ const VideoResources: React.FC<VideoResourcesProps> = ({
           )}
           <button
             onClick={() => {
-              clearVideosCache(topic, subject, context?.userId);
+              clearVideosCache({
+                planId: context?.planId,
+                taskId: context?.taskId,
+                planTitle: context?.planTitle,
+                lessonTitle: topic,
+                subject: subject || '',
+                preferredLanguage: videoLanguage || context?.preferredLanguage || getVideoLanguagePreference(),
+                userId: context?.userId,
+              });
               loadVideos(true);
             }}
             className="text-xs text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 border border-stone-200 dark:border-stone-700 px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors font-semibold"
@@ -314,7 +348,15 @@ const VideoResources: React.FC<VideoResourcesProps> = ({
       <div className="flex justify-center pt-1">
         <button
           onClick={() => {
-            clearVideosCache(topic, subject);
+            clearVideosCache({
+              planId: context?.planId,
+              taskId: context?.taskId,
+              planTitle: context?.planTitle,
+              lessonTitle: topic,
+              subject: subject || '',
+              preferredLanguage: videoLanguage || context?.preferredLanguage || getVideoLanguagePreference(),
+              userId: context?.userId,
+            });
             loadVideos(true);
           }}
           className="text-xs text-stone-400 hover:text-primary flex items-center gap-1.5 transition-colors py-2 px-4 rounded-xl hover:bg-primary/5 font-semibold"

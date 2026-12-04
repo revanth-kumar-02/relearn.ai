@@ -98,13 +98,11 @@ export default async (req: Request, _context: Context) => {
     });
   }
 
-  // @ts-ignore
-  const apiKey = (
-    process.env.YOUTUBE_API_KEY || 
-    process.env.VITE_YOUTUBE_API_KEY || 
-    ""
-  ).trim();
-  if (!apiKey) {
+  const apiKeys = Array.from(new Set([
+    (process.env.YOUTUBE_API_KEY || process.env.VITE_YOUTUBE_API_KEY || "").trim(),
+    (process.env.YOUTUBE_API_KEY_2 || process.env.VITE_YOUTUBE_API_KEY_2 || "").trim(),
+  ].filter(Boolean)));
+  if (apiKeys.length === 0) {
     return new Response(
       JSON.stringify({ error: { message: "YouTube API key is not configured on the server." } }),
       { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } }
@@ -133,21 +131,28 @@ export default async (req: Request, _context: Context) => {
       );
     }
 
-    // Build the Google API URL — inject the secret key server-side
-    const searchParams = new URLSearchParams({ ...params, key: apiKey });
-    const googleUrl = `${YOUTUBE_API_URL}/${endpoint}?${searchParams}`;
+    // Build the Google API URL — inject the secret key server-side with automatic quota failover
+    let finalStatus = 500;
+    let finalData: any = null;
+    for (let i = 0; i < apiKeys.length; i++) {
+      const searchParams = new URLSearchParams({ ...params, key: apiKeys[i] });
+      const googleUrl = `${YOUTUBE_API_URL}/${endpoint}?${searchParams}`;
+      const googleRes = await fetch(googleUrl);
+      finalData = await googleRes.json();
+      finalStatus = googleRes.status;
+      if (googleRes.ok || (googleRes.status !== 403 && googleRes.status !== 429)) {
+        break;
+      }
+    }
 
-    const googleRes = await fetch(googleUrl);
-    const data = await googleRes.json();
-
-    if (!googleRes.ok) {
-      return new Response(JSON.stringify(data), {
-        status: googleRes.status,
+    if (finalStatus < 200 || finalStatus >= 300) {
+      return new Response(JSON.stringify(finalData), {
+        status: finalStatus,
         headers: { "Content-Type": "application/json", ...corsHeaders },
       });
     }
 
-    return new Response(JSON.stringify(data), {
+    return new Response(JSON.stringify(finalData), {
       status: 200,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     });

@@ -54,21 +54,21 @@ const AdminCharts: React.FC<AdminChartsProps> = ({ growthData, analytics }) => {
     }));
 
     return (
-        <div id="admin-analytics-charts" className="glass-card noise-overlay p-8 rounded-[2.5rem] shadow-xl border border-white/40 dark:border-stone-850">
+        <div id="admin-analytics-charts" className="glass-card noise-overlay p-4 sm:p-8 rounded-[2rem] sm:rounded-[2.5rem] shadow-xl border border-white/40 dark:border-stone-850 min-w-0">
             {/* Header with Sub-tabs */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6 mb-6 sm:mb-8">
                 <div>
                     <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-stone-500">Analytics Visualizations</h3>
-                    <h2 className="text-xl font-black tracking-tight mt-1">Metrics & Trend Analysis</h2>
+                    <h2 className="text-lg sm:text-xl font-black tracking-tight mt-1">Metrics & Trend Analysis</h2>
                 </div>
 
-                <div className="flex bg-slate-100 dark:bg-stone-900 rounded-2xl p-1 overflow-x-auto no-scrollbar max-w-full border border-slate-200/70 dark:border-stone-800">
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-stone-900 rounded-2xl p-1 overflow-x-auto no-scrollbar w-full md:w-auto max-w-full border border-slate-200/70 dark:border-stone-800">
                     {(['growth', 'activity', 'retention', 'features'] as ChartTab[]).map(tab => (
                         <button
                             key={tab}
                             type="button"
                             onClick={() => setActiveTab(tab)}
-                            className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                            className={`shrink-0 px-3.5 sm:px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                                 activeTab === tab
                                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                                     : 'text-slate-600 dark:text-stone-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white/70 dark:hover:bg-stone-800/70'
@@ -84,7 +84,7 @@ const AdminCharts: React.FC<AdminChartsProps> = ({ growthData, analytics }) => {
             </div>
 
             {/* Chart Render Area */}
-            <div className="h-80 w-full relative">
+            <div className="h-64 sm:h-80 w-full relative">
                 <AnimatePresence mode="wait">
                     <motion.div
                         key={activeTab}

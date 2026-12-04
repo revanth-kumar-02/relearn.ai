@@ -67,8 +67,11 @@ export default defineConfig(({ mode }) => {
             req.on('end', async () => {
               try {
                 const { endpoint, params } = JSON.parse(body || '{}');
-                const apiKey = (process.env.YOUTUBE_API_KEY || env.YOUTUBE_API_KEY || '').trim();
-                if (!apiKey) {
+                const apiKeys = Array.from(new Set([
+                  (process.env.YOUTUBE_API_KEY || env.YOUTUBE_API_KEY || '').trim(),
+                  (process.env.YOUTUBE_API_KEY_2 || env.YOUTUBE_API_KEY_2 || '').trim(),
+                ].filter(Boolean)));
+                if (apiKeys.length === 0) {
                   res.statusCode = 500;
                   res.setHeader('Content-Type', 'application/json');
                   res.end(JSON.stringify({ error: { message: 'YOUTUBE_API_KEY is not configured on the local server.' } }));
@@ -80,12 +83,20 @@ export default defineConfig(({ mode }) => {
                   res.end(JSON.stringify({ error: { message: `Invalid endpoint: "${endpoint}"` } }));
                   return;
                 }
-                const searchParams = new URLSearchParams({ ...params, key: apiKey });
-                const googleRes = await fetch(`https://www.googleapis.com/youtube/v3/${endpoint}?${searchParams}`);
-                const data = await googleRes.json();
-                res.statusCode = googleRes.status;
+                let finalStatus = 500;
+                let finalData: any = null;
+                for (let i = 0; i < apiKeys.length; i++) {
+                  const searchParams = new URLSearchParams({ ...params, key: apiKeys[i] });
+                  const googleRes = await fetch(`https://www.googleapis.com/youtube/v3/${endpoint}?${searchParams}`);
+                  finalData = await googleRes.json();
+                  finalStatus = googleRes.status;
+                  if (googleRes.ok || (googleRes.status !== 403 && googleRes.status !== 429)) {
+                    break;
+                  }
+                }
+                res.statusCode = finalStatus;
                 res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(data));
+                res.end(JSON.stringify(finalData));
               } catch (e: any) {
                 res.statusCode = 500;
                 res.setHeader('Content-Type', 'application/json');

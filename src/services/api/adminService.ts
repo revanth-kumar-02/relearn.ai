@@ -295,13 +295,6 @@ export const adminService = {
         const diff = Date.now() - new Date(lastActive).getTime();
         return diff <= 5 * 60 * 1000;
       });
-    } else if (filter === 'away') {
-      filteredUsers = allUsers.filter(u => {
-        const lastActive = u.last_active_at || u.last_seen;
-        if (!lastActive) return false;
-        const diff = Date.now() - new Date(lastActive).getTime();
-        return diff > 5 * 60 * 1000 && diff <= 30 * 60 * 1000;
-      });
     } else if (filter === 'offline') {
       filteredUsers = allUsers.filter(u => {
         const lastActive = u.last_active_at || u.last_seen;
