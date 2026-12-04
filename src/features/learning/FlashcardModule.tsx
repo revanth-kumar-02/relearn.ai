@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Flashcard, generateFlashcards } from '../../services/ai/flashcardService';
 import { 
@@ -85,6 +85,15 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
   const [isFlipped, setIsFlipped] = useState(false);
   const [, setError] = useState('');
   const [showSummary, setShowSummary] = useState(false);
+  const lastFlipAtRef = useRef(0);
+
+  const toggleFlip = useCallback((nextState?: boolean) => {
+    const now = Date.now();
+    if (now - lastFlipAtRef.current < 280) return;
+    lastFlipAtRef.current = now;
+    setIsFlipped(prev => (typeof nextState === 'boolean' ? nextState : !prev));
+    triggerHaptic('light');
+  }, []);
 
   const handleGenerate = useCallback(async () => {
     setLoading(true);
@@ -259,9 +268,9 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header Info */}
-      <div className="flex items-center justify-between px-2">
+      <div className="flex items-center justify-between px-1">
         <div className="flex items-center gap-3">
           <div className="flex gap-1.5 items-center">
             {cards.map((c, i) => (
@@ -296,31 +305,37 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
       <div 
         tabIndex={0}
         role="button"
+        data-testid="active-recall-card"
         aria-label={`Flashcard ${currentIndex + 1} of ${cards.length}: ${isFlipped ? 'Answer showing. Click or press Space or Enter to flip to prompt.' : 'Question showing. Click or press Space or Enter to flip to answer.'}`}
         onKeyDown={(e) => {
           if (e.key === ' ' || e.key === 'Enter') {
             e.preventDefault();
-            setIsFlipped(f => !f);
-            triggerHaptic('light');
+            toggleFlip();
           }
         }}
-        className="relative min-h-[22rem] w-full perspective-1000 cursor-pointer group transform-gpu focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 rounded-[2.5rem]"
-        onClick={() => { setIsFlipped(!isFlipped); triggerHaptic('light'); }}
+        className="relative h-[20rem] sm:h-[22rem] w-full perspective-1000 cursor-pointer group select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 rounded-[2.5rem]"
+        onClick={() => toggleFlip()}
       >
         <motion.div
-          className="w-full h-full min-h-[22rem] relative transform-gpu"
+          className="relative w-full h-full"
           initial={false}
           animate={{ 
-            rotateY: isFlipped ? 180 : 0,
-            rotateX: isFlipped ? 3 : 0
+            rotateY: isFlipped ? 180 : 0
           }}
-          whileHover={{ scale: 1.01 }}
-          transition={{ duration: 0.6, type: 'spring', stiffness: 220, damping: 25 }}
+          whileHover={{ scale: 1.005 }}
+          transition={{ duration: 0.55, type: 'spring', stiffness: 220, damping: 24 }}
           style={{ transformStyle: 'preserve-3d', willChange: 'transform' }}
         >
           {/* Front */}
           <div 
-            className="w-full h-full min-h-[22rem] bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 noise-overlay rounded-[2.5rem] p-8 sm:p-10 flex flex-col justify-between text-center backface-hidden shadow-xl transform-gpu"
+            data-testid="active-recall-front"
+            aria-hidden={isFlipped}
+            className="absolute inset-0 w-full h-full bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-[2.5rem] p-6 sm:p-10 flex flex-col justify-between text-center backface-hidden shadow-xl"
+            style={{
+              backfaceVisibility: 'hidden',
+              WebkitBackfaceVisibility: 'hidden',
+              transform: 'rotateY(0deg)'
+            }}
           >
             <div className="flex items-center justify-center">
               <div className="flex items-center gap-2 px-4 py-1.5 bg-primary/10 rounded-full border border-primary/20">
@@ -329,7 +344,7 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
               </div>
             </div>
             
-            <div className="my-auto py-6 flex items-center justify-center">
+            <div className="my-auto py-4 flex items-center justify-center overflow-y-auto no-scrollbar">
               <p className="text-xl sm:text-2xl md:text-3xl font-black text-slate-800 dark:text-white leading-relaxed tracking-tight max-w-xl">
                 {currentCard?.front}
               </p>
@@ -342,8 +357,14 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
 
           {/* Back */}
           <div 
-            className="absolute inset-0 w-full h-full min-h-[22rem] bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 noise-overlay bg-gradient-to-br from-primary/5 to-secondary/5 rounded-[2.5rem] p-8 sm:p-10 flex flex-col justify-between text-center backface-hidden shadow-inner overflow-hidden transform-gpu"
-            style={{ transform: 'rotateY(180deg)' }}
+            data-testid="active-recall-back"
+            aria-hidden={!isFlipped}
+            className="absolute inset-0 w-full h-full bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 bg-gradient-to-br from-primary/5 to-secondary/5 rounded-[2.5rem] p-6 sm:p-10 flex flex-col justify-between text-center backface-hidden shadow-inner overflow-hidden"
+            style={{
+              backfaceVisibility: 'hidden',
+              WebkitBackfaceVisibility: 'hidden',
+              transform: 'rotateY(180deg)'
+            }}
           >
             <div className="flex items-center justify-center">
               <div className="flex items-center gap-2 px-4 py-1.5 bg-emerald-500/10 rounded-full border border-emerald-500/20">
@@ -352,41 +373,40 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
               </div>
             </div>
 
-            <div className="my-auto py-4 max-h-48 overflow-y-auto no-scrollbar scroll-smooth">
-              <p className="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-100 leading-relaxed max-w-xl mx-auto">
+            <div className="my-auto py-3 max-h-44 overflow-y-auto no-scrollbar scroll-smooth">
+              <p className="text-base sm:text-xl font-bold text-slate-800 dark:text-slate-100 leading-relaxed max-w-xl mx-auto">
                 {currentCard?.back}
               </p>
             </div>
             
             {currentCard?.mnemonic ? (
-              <motion.div 
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="mt-2 p-4 bg-white/60 dark:bg-black/30 rounded-2xl flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300 font-medium text-left border border-white/20 dark:border-white/5 shadow-md backdrop-blur-md transform-gpu"
+              <div 
+                className="mt-2 p-3.5 sm:p-4 bg-white/60 dark:bg-black/30 rounded-2xl flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300 font-medium text-left border border-stone-200/60 dark:border-white/10 shadow-sm backdrop-blur-md"
               >
                 <div className="p-1.5 rounded-xl bg-amber-500/20 shrink-0">
                   <Lightbulb size={16} className="text-amber-500" />
                 </div>
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">Memory Anchor</p>
-                  <p className="leading-snug opacity-90">{currentCard.mnemonic}</p>
+                  <p className="leading-snug opacity-90 line-clamp-2">{currentCard.mnemonic}</p>
                 </div>
-              </motion.div>
+              </div>
             ) : <div className="h-2" />}
           </div>
         </motion.div>
       </div>
 
       {/* Grading Controls */}
-      <div className="space-y-4">
+      <div className="min-h-[5.5rem] flex flex-col justify-center">
         <AnimatePresence mode="wait">
           {!isFlipped ? (
             <motion.div 
               key="controls-nav"
-              initial={{ opacity: 0, scale: 0.95 }}
+              initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 1.05 }}
-              className="flex gap-4 transform-gpu"
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.15 }}
+              className="flex gap-3 sm:gap-4"
             >
               <motion.button
                 whileHover={{ x: -3 }}
@@ -394,16 +414,16 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
                 onClick={() => { setCurrentIndex(prev => Math.max(0, prev - 1)); setIsFlipped(false); }}
                 disabled={currentIndex === 0}
                 aria-label="Previous Card"
-                className="flex-1 py-4 glass-card text-slate-700 dark:text-slate-300 rounded-2xl font-bold text-xs uppercase tracking-widest disabled:opacity-30 transition-colors duration-200 transform-gpu hover:bg-slate-100 dark:hover:bg-stone-800"
+                className="flex-1 py-4 glass-card text-slate-700 dark:text-slate-300 rounded-2xl font-bold text-xs uppercase tracking-widest disabled:opacity-30 transition-colors duration-200 hover:bg-slate-100 dark:hover:bg-stone-800"
                 title="Previous Card"
               >
                 <ChevronLeft size={20} className="mx-auto" />
               </motion.button>
               <motion.button
-                whileHover={{ scale: 1.02 }}
+                whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.98 }}
-                onClick={() => { setIsFlipped(true); triggerHaptic('light'); }}
-                className="flex-[3] py-4 bg-gradient-to-r from-primary to-secondary text-white rounded-2xl font-bold text-xs uppercase tracking-[0.2em] shadow-xl shadow-primary/30 transform-gpu"
+                onClick={() => toggleFlip(true)}
+                className="flex-[3] py-4 bg-gradient-to-r from-primary to-secondary text-white rounded-2xl font-bold text-xs uppercase tracking-[0.2em] shadow-xl shadow-primary/30"
               >
                 Show Synthesis
               </motion.button>
@@ -413,7 +433,7 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
                 onClick={() => { setCurrentIndex(prev => Math.min(cards.length - 1, prev + 1)); setIsFlipped(false); }}
                 disabled={currentIndex === cards.length - 1}
                 aria-label="Next Card"
-                className="flex-1 py-4 glass-card text-slate-700 dark:text-slate-300 rounded-2xl font-bold text-xs uppercase tracking-widest disabled:opacity-30 transition-colors duration-200 transform-gpu hover:bg-slate-100 dark:hover:bg-stone-800"
+                className="flex-1 py-4 glass-card text-slate-700 dark:text-slate-300 rounded-2xl font-bold text-xs uppercase tracking-widest disabled:opacity-30 transition-colors duration-200 hover:bg-slate-100 dark:hover:bg-stone-800"
                 title="Next Card"
               >
                 <ChevronRight size={20} className="mx-auto" />
@@ -422,23 +442,24 @@ const FlashcardModule: React.FC<FlashcardModuleProps> = ({ topic, content }) => 
           ) : (
             <motion.div 
               key="controls-grade"
-              initial={{ opacity: 0, y: 15 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
-              className="grid grid-cols-3 gap-2 sm:gap-4 transform-gpu"
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.15 }}
+              className="grid grid-cols-3 gap-2 sm:gap-4"
             >
               {[GRADE_CONFIG.hard, GRADE_CONFIG.good, GRADE_CONFIG.easy].map((grade) => {
                 const Icon = grade.icon;
                 return (
                   <motion.button
                     key={grade.type}
-                    whileHover={{ y: -4 }}
-                    whileTap={{ scale: 0.95 }}
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.96 }}
                     onClick={() => handleGrade(grade.type)}
-                    className={`group flex flex-col items-center gap-1.5 sm:gap-2 px-1.5 sm:px-4 py-3 sm:py-5 border rounded-2xl transition-colors duration-200 ${grade.buttonClass} transform-gpu min-w-0`}
+                    className={`group flex flex-col items-center gap-1.5 sm:gap-2 px-1.5 sm:px-4 py-3 sm:py-4 border rounded-2xl transition-colors duration-200 ${grade.buttonClass} min-w-0`}
                   >
-                    <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shadow-lg ${grade.iconClass} shrink-0`}>
-                      <Icon size={16} className="sm:w-[18px] sm:h-[18px]" />
+                    <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center shadow-lg ${grade.iconClass} shrink-0`}>
+                      <Icon size={16} />
                     </div>
                     <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-tight sm:tracking-wider text-center leading-tight sm:leading-normal ${grade.textClass}`}>
                       {grade.label}

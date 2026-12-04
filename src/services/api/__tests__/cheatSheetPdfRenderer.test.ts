@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { jsPDF } from 'jspdf';
+import type { CheatSheet } from '../../ai/cheatSheetService';
+import {
+  parseInlineSpans,
+  parseMarkdownBlocks,
+  renderCheatSheetPdf,
+  sanitizePdfText,
+} from '../cheatSheetPdfRenderer';
+
+function runTests() {
+  // 1. Unicode sanitization (WinAnsi safety)
+  const rawUnicode = 'HTML\u2011like syntax, side\u2011effects, logic\u2011heavy, read\u2011only \u2014 \u201Cquoted\u201D \u2192 done';
+  const sanitized = sanitizePdfText(rawUnicode);
+  assert.equal(sanitized.includes('\u2011'), false, 'Non-breaking hyphen U+2011 must be normalized');
+  assert.equal(
+    sanitized,
+    'HTML-like syntax, side-effects, logic-heavy, read-only - "quoted" -> done'
+  );
+
+  // 2. Inline spans must preserve C-style comments /* ... */ and parse bold/italic/code
+  const commentSpans = parseInlineSpans('Use /* multi-line comment */ with `className` and **bold** and *italic*.');
+  assert.deepEqual(commentSpans, [
+    { text: 'Use /* multi-line comment */ with ', style: 'normal' },
+    { text: 'className', style: 'code' },
+    { text: ' and ', style: 'normal' },
+    { text: 'bold', style: 'bold' },
+    { text: ' and ', style: 'normal' },
+    { text: 'italic', style: 'italic' },
+    { text: '.', style: 'normal' },
+  ]);
+
+  // 3. Markdown block parsing + duplicate heading deduplication
+  const sampleSectionMarkdown = `## Overview
+
+JSX lets you write HTML\u2011like markup inside **JavaScript** files while keeping UI logic\u2011heavy components readable.
+
+### Key Rules
+- Return a single root element or Fragment
+  - Nested point with \`<>...</>\`
+- Use \`className\` instead of \`class\`
+
+1. Parse props
+2. Compute derived state
+
+---
+
+\`\`\`javascript
+/* Multi-line JSX comment preserved */
+export function Card({ title, items }) {
+  return (
+    <section className="card-shell">
+      <h2>{title}</h2>
+      <p>{items.length} items</p>
+    </section>
+  );
+}
+\`\`\``;
+
+  const blocks = parseMarkdownBlocks(sampleSectionMarkdown, 'Overview');
+  assert.equal(blocks[0].type, 'paragraph', 'Duplicate leading ## Overview heading should be removed');
+  assert.equal(blocks.some((b) => b.type === 'heading' && b.text === 'Key Rules'), true);
+  assert.equal(blocks.some((b) => b.type === 'hr'), true);
+
+  const codeBlock = blocks.find((b) => b.type === 'code');
+  assert.ok(codeBlock && codeBlock.type === 'code', 'Code block must be extracted');
+  assert.equal(codeBlock.language, 'javascript');
+  assert.equal(
+    codeBlock.code.includes('/* Multi-line JSX comment preserved */'),
+    true,
+    'Code block must preserve /* ... */ comments intact'
+  );
+
+  // 4. End-to-end jsPDF rendering test (multi-page, valid PDF, zero raw markdown/Unicode leaks)
+  const cheatSheet: CheatSheet = {
+    title: 'Cheat Sheet: JSX & Component Architecture for Scalable React Applications',
+    sections: [
+      { heading: 'Overview', content: sampleSectionMarkdown },
+      {
+        heading: 'JSX Syntax & Expressions',
+        content: `## JSX Syntax & Expressions
+
+Embed any valid JavaScript expression inside curly braces \`{expression}\` and keep components read\u2011only with respect to props.
+
+\`\`\`jsx
+const Greeting = ({ name, isAdmin }) => (
+  <div data-role={isAdmin ? 'admin' : 'user'}>
+    {/* Comment inside JSX */}
+    <span>Hello, {name}</span>
+  </div>
+);
+\`\`\`
+
+* **Props are immutable**: Never mutate \`props\` directly; derive values during render to avoid side\u2011effects.`,
+      },
+      {
+        heading: 'Component Composition Patterns',
+        content: `Compose small, single\u2011purpose components using \`children\` and explicit slots rather than deep inheritance hierarchies.
+
+\`\`\`javascript
+// Long line test to verify wrapping inside dark code container without overflowing the right A4 margin boundary
+const renderWithBoundaryCheck = (items) => items.map((item) => \`Item #\${item.id}: \${item.label} -> \${item.status}\`);
+\`\`\``,
+      },
+    ],
+    quickReference: [
+      '**Fragment shorthand**: `<>...</>` groups siblings without extra DOM nodes.',
+      '**Conditional render**: `{isReady && <Panel />}` or ternary `{ok ? <A /> : <B />}`.',
+    ],
+    commonMistakes: [
+      'Using `class` instead of `className` or `for` instead of `htmlFor` on JSX elements.',
+      'Mutating **props** directly inside a child component causing unpredictable side\u2011effects.',
+    ],
+  };
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  renderCheatSheetPdf(doc, cheatSheet);
+
+  const pageCount = doc.getNumberOfPages();
+  assert.ok(pageCount >= 2, `Expected multi-page PDF (>= 2 pages), got ${pageCount}`);
+
+  const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
+  const pdfHeader = pdfBuffer.subarray(0, 5).toString('ascii');
+  assert.equal(pdfHeader, '%PDF-', 'Output must be a valid PDF file');
+
+  // Inspect internal page streams generated by jsPDF
+  const allStreams = doc.internal.pages
+    .slice(1)
+    .map((lines) => (Array.isArray(lines) ? lines.join('\n') : String(lines)))
+    .join('\n');
+  assert.equal(allStreams.includes('## Overview'), false, 'Raw ## Overview must not appear in PDF');
+  assert.equal(allStreams.includes('`javascript'), false, 'Raw `javascript fence must not appear in PDF');
+  assert.equal(allStreams.includes('`className`'), false, 'Raw backticks around `className` must not appear in PDF');
+  assert.equal(allStreams.includes('\u2011'), false, 'Non-breaking hyphen U+2011 must not appear in PDF');
+  assert.equal(allStreams.includes('/* Multi-line JSX comment preserved */'), true, '/* ... */ comment must appear intact in PDF');
+  assert.equal(allStreams.includes('Page 1 of '), true, 'Page footer must be rendered');
+
+  console.log(`ALL TESTS PASSED (pages=${pageCount}, bytes=${pdfBuffer.length})`);
+}
+
+runTests();

@@ -163,23 +163,6 @@ export async function syncOfflineData(): Promise<SyncResult> {
       }
 
       let error = null;
-      
-      // ── CONFLICT RESOLUTION (LWW) ──
-      if (change.type !== 'delete' && change.data?.updatedAt) {
-        try {
-          const { data: remote } = await supabase
-            .from(change.collection)
-            .select('updatedAt')
-            .eq('id', change.id)
-            .single();
-
-          if (remote?.updatedAt && new Date(remote.updatedAt as string) > new Date(change.data.updatedAt as string)) {
-             removeUnsyncedChange(change.id, change.collection);
-             synced++;
-             continue;
-          }
-        } catch { /* proceed */ }
-      }
 
       // ── DATA CLEANING ──
       let payload: Record<string, unknown> = {};
@@ -200,14 +183,24 @@ export async function syncOfflineData(): Promise<SyncResult> {
           const { error: insErr } = await supabase.from(change.collection).upsert(payload, { onConflict: 'id' });
           error = insErr;
           break;
-        case 'update':
-          const { error: updErr } = await supabase.from(change.collection).update(payload).eq('id', change.id);
+        case 'update': {
+          let query = supabase.from(change.collection).update(payload).eq('id', change.id);
+          if (change.collection === 'tasks' && change.userId) {
+            query = query.eq('userId', change.userId);
+          }
+          const { error: updErr } = await query;
           error = updErr;
           break;
-        case 'delete':
-          const { error: delErr } = await supabase.from(change.collection).delete().eq('id', change.id);
+        }
+        case 'delete': {
+          let query = supabase.from(change.collection).delete().eq('id', change.id);
+          if (change.collection === 'tasks' && change.userId) {
+            query = query.eq('userId', change.userId);
+          }
+          const { error: delErr } = await query;
           error = delErr;
           break;
+        }
       }
 
       if (error) throw error;

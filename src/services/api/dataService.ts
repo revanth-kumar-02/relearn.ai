@@ -355,7 +355,10 @@ export async function updateTasksBatch(userId: string, taskIdUpdates: { id: stri
 
   if (canUseSupabase()) {
     try {
-      const payload = taskIdUpdates.map(u => ({ ...u.updates, id: u.id, userId, updatedAt }));
+      const payload = taskIdUpdates.map(u => {
+        const { updatedAt: _ignored, ...rest } = u.updates as any;
+        return { ...rest, id: u.id, userId };
+      });
       const { error } = await supabase.from('tasks').upsert(payload);
       if (error) throw error;
       return;

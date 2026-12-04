@@ -41,6 +41,7 @@ import QuizModule from './QuizModule';
 import FlashcardModule from './FlashcardModule';
 import CheatSheetModule from './CheatSheetModule';
 import { Rocket } from 'lucide-react';
+import Skeleton from '../../components/ui/Skeleton';
 
 
 const LearningWorkspace: React.FC = () => {
@@ -96,7 +97,7 @@ const LearningWorkspace: React.FC = () => {
   const [pdfError, setPdfError] = useState<string>('');
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [isPdfProcessing, setIsPdfProcessing] = useState(false);
-  const [showPdfPanel, setShowPdfPanel] = useState(!task?.aiExplanation);
+  const [showPdfPanel, setShowPdfPanel] = useState(false);
   const [timeLeft, setTimeLeft] = useState(10);
   const [isDragging, setIsDragging] = useState(false);
   const [lessonMode, setLessonMode] = useState<'standard' | 'socratic' | 'story'>('standard');
@@ -104,6 +105,28 @@ const LearningWorkspace: React.FC = () => {
 
   const notesTimeout = useRef<any>(null);
   const sessionStartRef = useRef<number>(0);
+  const activeTaskIdRef = useRef<string | null>(taskId);
+  const inFlightTaskIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    activeTaskIdRef.current = taskId;
+  }, [taskId]);
+
+  // Reset per-day transient UI state whenever the selected task changes
+  useEffect(() => {
+    if (notesTimeout.current) {
+      clearTimeout(notesTimeout.current);
+      notesTimeout.current = null;
+    }
+    setNotes(task?.notes || '');
+    setGenerationError(null);
+    setPdfFile(null);
+    setPdfContent('');
+    setPdfError('');
+    setShowPdfPanel(false);
+    setTimeLeft(10);
+    setIsLoading(!task?.aiExplanation && Boolean(taskId && task));
+  }, [taskId]);
 
   useEffect(() => {
     if (taskId && task) {
@@ -156,13 +179,68 @@ const LearningWorkspace: React.FC = () => {
       return;
     }
 
-    const fetchSessionData = async () => {
-      // If we already have content, we don't need to do anything
-      if (task.aiExplanation) return;
-    };
+    // Reuse existing generated content without triggering an LLM request
+    if (task.aiExplanation) {
+      if (activeTaskIdRef.current === task.id) {
+        setIsLoading(false);
+        setGenerationError(null);
+      }
+      return;
+    }
 
-    fetchSessionData();
-  }, [taskId, task?.id, plan?.title, navigate, pdfContent, showPdfPanel]);
+    // Avoid duplicate in-flight requests for the same day
+    if (inFlightTaskIdsRef.current.has(task.id)) {
+      setIsLoading(true);
+      return;
+    }
+
+    const targetTask = task;
+    const targetPlanTitle = plan?.title || 'General Study';
+    inFlightTaskIdsRef.current.add(targetTask.id);
+    setIsLoading(true);
+    setGenerationError(null);
+
+    generateLessonContent(
+      targetTask.title,
+      targetPlanTitle,
+      getContentLanguageLabel(contentLanguage),
+      pdfContent || undefined,
+      {
+        persona: user?.preferences?.aiPersona || 'Expert Tutor',
+        explainStyle: user?.preferences?.learningStyle === 'Standard' ? undefined : user?.preferences?.learningStyle,
+        mode: lessonMode
+      }
+    )
+      .then((result) => {
+        if (!result) throw new Error('No content returned for this lesson.');
+        const data = safeParseAIResponse<any>(result);
+        const existingTags = (targetTask.tags || []).filter(t => !t.startsWith('lang:'));
+        updateTask(targetTask.id, {
+          learningObjective: data.learningObjective,
+          aiExplanation: data.aiExplanation,
+          practiceActivities: data.practiceActivities,
+          resources: data.resources,
+          practiceQuestion: data.practiceQuestion,
+          status: targetTask.status === 'Completed' ? 'Completed' : 'In Progress',
+          language: contentLanguage,
+          tags: [...existingTags, `lang:${contentLanguage}`]
+        });
+      })
+      .catch((error: any) => {
+        console.error('Failed to load day session:', error);
+        if (activeTaskIdRef.current === targetTask.id) {
+          const errMsg = error?.message || 'Unable to load this day’s lesson right now. Please try again.';
+          setGenerationError(errMsg);
+          showToast(errMsg, 'error');
+        }
+      })
+      .finally(() => {
+        inFlightTaskIdsRef.current.delete(targetTask.id);
+        if (activeTaskIdRef.current === targetTask.id) {
+          setIsLoading(false);
+        }
+      });
+  }, [taskId, task?.id, task?.aiExplanation, plan?.title, navigate]);
 
   // ── PDF Handlers ──
   const processFile = async (file: File) => {
@@ -213,12 +291,17 @@ const LearningWorkspace: React.FC = () => {
     }
   };
 
-  const fetchSession = useCallback(async (isRetry = false) => {
+  const fetchSession = useCallback(async (_isRetry = false) => {
     if (!task) return;
+    const targetTask = task;
+    if (inFlightTaskIdsRef.current.has(targetTask.id)) return;
+
+    inFlightTaskIdsRef.current.add(targetTask.id);
     setIsLoading(true);
+    setGenerationError(null);
     try {
       const result = await generateLessonContent(
-        task.title,
+        targetTask.title,
         plan?.title || 'General Study',
         getContentLanguageLabel(contentLanguage),
         pdfContent || undefined,
@@ -231,25 +314,29 @@ const LearningWorkspace: React.FC = () => {
       if (!result) throw new Error("No content generated");
       const data = safeParseAIResponse<any>(result);
 
-      const existingTags = (task.tags || []).filter(t => !t.startsWith('lang:'));
-      updateTask(task.id, {
+      const existingTags = (targetTask.tags || []).filter(t => !t.startsWith('lang:'));
+      updateTask(targetTask.id, {
         learningObjective: data.learningObjective,
         aiExplanation: data.aiExplanation,
         practiceActivities: data.practiceActivities,
         resources: data.resources,
         practiceQuestion: data.practiceQuestion,
-        status: 'In Progress',
+        status: targetTask.status === 'Completed' ? 'Completed' : 'In Progress',
         language: contentLanguage,
         tags: [...existingTags, `lang:${contentLanguage}`]
       });
     } catch (error: any) {
       console.error("Failed to fetch session data:", error);
-      const errMsg = error?.message || 'We’re having trouble preparing your workspace right now. Let’s try again in a moment.';
-      setGenerationError(errMsg);
-      showToast(errMsg, 'error');
-      setShowPdfPanel(true); // Let them try again
+      if (activeTaskIdRef.current === targetTask.id) {
+        const errMsg = error?.message || 'We’re having trouble preparing your workspace right now. Let’s try again in a moment.';
+        setGenerationError(errMsg);
+        showToast(errMsg, 'error');
+      }
     } finally {
-      setIsLoading(false);
+      inFlightTaskIdsRef.current.delete(targetTask.id);
+      if (activeTaskIdRef.current === targetTask.id) {
+        setIsLoading(false);
+      }
     }
   }, [task, plan, contentLanguage, pdfContent, user, lessonMode, updateTask, showToast]);
 
@@ -783,18 +870,31 @@ const LearningWorkspace: React.FC = () => {
         )}
 
         {isLoading ? (
-          <div role="status" aria-live="polite" className="flex flex-col items-center justify-center py-20 space-y-4">
-            <Loader2 className="animate-spin text-primary" size={40} />
-            <div className="text-center">
-              <h2 className="font-serif text-xl font-bold">Preparing your workspace...</h2>
-              <p className="text-sm text-stone-500 dark:text-stone-400">
-                {pdfContent ? 'AI is analyzing your PDF and generating a personalized session.' : 'AI is generating your guided learning session.'}
-              </p>
+          <div role="status" aria-live="polite" aria-label="Loading lesson content" className="space-y-8">
+            <div className="space-y-3">
+              <Skeleton variant="text" className="h-4 w-36" />
+              <Skeleton variant="text" className="h-6 w-4/5" />
             </div>
+            <div className="bg-white dark:bg-stone-900 p-6 sm:p-8 rounded-2xl border border-stone-200 dark:border-stone-800 space-y-4">
+              <Skeleton variant="text" className="h-5 w-48" />
+              <Skeleton variant="text" className="h-4 w-full" />
+              <Skeleton variant="text" className="h-4 w-11/12" />
+              <Skeleton variant="text" className="h-4 w-4/5" />
+              <Skeleton className="h-36 w-full rounded-xl mt-2" />
+              <Skeleton variant="text" className="h-4 w-full" />
+              <Skeleton variant="text" className="h-4 w-5/6" />
+            </div>
+            <div className="space-y-3">
+              <Skeleton variant="text" className="h-4 w-44" />
+              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-16 w-full rounded-xl" />
+            </div>
+            <Skeleton className="h-48 w-full rounded-2xl" />
           </div>
         ) : task.aiExplanation ? (
           <AnimatePresence mode="wait">
             <motion.div
+              key={task.id}
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               className="space-y-8"
@@ -942,6 +1042,7 @@ const LearningWorkspace: React.FC = () => {
                       AI-selected educational videos from trusted channels, matched to your current topic.
                     </p>
                     <VideoResources
+                      key={`video-${task.id}`}
                       topic={task.title}
                       subject={(plan?.subject && plan.subject !== 'AI Generated') ? plan.subject : (plan?.title || '')}
                       learningObjective={task.learningObjective}
@@ -982,6 +1083,7 @@ const LearningWorkspace: React.FC = () => {
                       <h2 className="text-xs font-black uppercase tracking-widest">Test Your Knowledge</h2>
                     </div>
                     <QuizModule
+                      key={`quiz-${task.id}`}
                       topic={task.title}
                       lessonContent={task.aiExplanation || ''}
                       difficulty={plan?.difficulty || 'Beginner'}
@@ -995,6 +1097,7 @@ const LearningWorkspace: React.FC = () => {
                       <h2 className="text-xs font-black uppercase tracking-widest">Active Recall Drills</h2>
                     </div>
                     <FlashcardModule
+                      key={`flashcard-${task.id}`}
                       topic={task.title}
                       content={task.aiExplanation || ''}
                     />
@@ -1007,6 +1110,7 @@ const LearningWorkspace: React.FC = () => {
                       <h2 className="text-xs font-black uppercase tracking-widest">Mastery Reference</h2>
                     </div>
                     <CheatSheetModule
+                      key={`cheatsheet-${task.id}`}
                       topic={task.title}
                       content={task.aiExplanation || ''}
                     />
@@ -1100,7 +1204,30 @@ const LearningWorkspace: React.FC = () => {
               </div>
             </motion.div>
           </AnimatePresence>
-        ) : null}
+        ) : (
+          <div
+            role="alert"
+            className="bg-white dark:bg-stone-900 p-8 rounded-2xl border border-stone-200 dark:border-stone-800 text-center space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
+              <AlertTriangle size={24} />
+            </div>
+            <div className="space-y-1 max-w-md mx-auto">
+              <h2 className="font-serif text-lg font-bold text-stone-900 dark:text-stone-100">
+                {generationError ? 'Could Not Load Lesson Content' : 'Lesson Content Unavailable'}
+              </h2>
+              <p className="text-sm text-stone-500 dark:text-stone-400">
+                {generationError || `Content for "${task.title}" is not available yet.`}
+              </p>
+            </div>
+            <button
+              onClick={() => fetchSession(true)}
+              className="px-5 py-2.5 bg-primary text-white text-xs font-bold uppercase tracking-wider rounded-xl hover:bg-primary/90 transition-colors"
+            >
+              Retry Loading Lesson
+            </button>
+          </div>
+        )}
       </main>
 
       {/* ── Print-Only Layout (Hidden in UI) ── */}
