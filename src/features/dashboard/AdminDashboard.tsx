@@ -172,7 +172,11 @@ const AdminDashboard: React.FC = () => {
         setIsDeletingUser(true);
         try {
             await adminService.deleteUser(deleteModalUser.id);
-            if (user) logAdminAction(user.id!, user.email!, 'user.delete', 'user', deleteModalUser.id, deleteModalUser.email, { reason: deleteReason });
+            if (user) {
+                logAdminAction(user.id!, user.email!, 'user.delete', 'user', deleteModalUser.id, deleteModalUser.email, { reason: deleteReason }).catch((auditErr) => {
+                    console.warn('[AdminDashboard] User deleted, but audit log failed:', auditErr);
+                });
+            }
             setUsers(prev => prev.filter(u => u.id !== deleteModalUser.id));
             setDeleteModalUser(null);
             setDeleteReason('');

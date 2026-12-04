@@ -88,21 +88,22 @@ export default async (req: Request, _context: Context) => {
     }
   }
 
-  // 5. Clean up user-owned records safely before removing profile & auth user
+  // 5. Clean up user-owned records safely using actual schema column names
   const cleanupTables: Array<{ table: string; filter: string }> = [
     { table: 'friendships', filter: `requester_id.eq.${targetUserId},receiver_id.eq.${targetUserId}` },
-    { table: 'activities', filter: `user_id.eq.${targetUserId}` },
-    { table: 'tasks', filter: `user_id.eq.${targetUserId}` },
-    { table: 'plans', filter: `user_id.eq.${targetUserId}` },
+    { table: 'activity', filter: `userId.eq.${targetUserId}` },
+    { table: 'tasks', filter: `userId.eq.${targetUserId}` },
+    { table: 'plans', filter: `userId.eq.${targetUserId}` },
+    { table: 'notifications', filter: `userId.eq.${targetUserId}` },
+    { table: 'mistakes', filter: `userId.eq.${targetUserId}` },
     { table: 'public_profiles', filter: `user_id.eq.${targetUserId}` },
     { table: 'achievement_credentials', filter: `user_id.eq.${targetUserId}` },
   ];
 
   for (const item of cleanupTables) {
-    try {
-      await supabaseAdmin.from(item.table).delete().or(item.filter);
-    } catch {
-      // Table may not exist or already cascade
+    const { error: cleanupErr } = await supabaseAdmin.from(item.table).delete().or(item.filter);
+    if (cleanupErr && !['42P01', 'PGRST205'].includes(cleanupErr.code || '')) {
+      console.warn(`[admin-delete-user] Cleanup warning on ${item.table}:`, cleanupErr.message);
     }
   }
 

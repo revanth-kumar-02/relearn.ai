@@ -312,14 +312,14 @@ export const adminService = {
     } else if (filter === 'returning') {
       // Exact same criteria as Overview Returning Users: activity on >= 2 distinct calendar days
       const { data: actsData } = await supabase
-        .from('activities')
-        .select('user_id, created_at')
+        .from('activity')
+        .select('"userId", time')
         .limit(5000);
       const userDaysMap: Record<string, Set<string>> = {};
       for (const act of actsData || []) {
-        if (!act.user_id || !act.created_at) continue;
-        if (!userDaysMap[act.user_id]) userDaysMap[act.user_id] = new Set();
-        userDaysMap[act.user_id].add(new Date(act.created_at).toDateString());
+        if (!act.userId || !act.time) continue;
+        if (!userDaysMap[act.userId]) userDaysMap[act.userId] = new Set();
+        userDaysMap[act.userId].add(new Date(act.time).toDateString());
       }
       filteredUsers = allUsers.filter(u => (userDaysMap[u.id]?.size || 0) >= 2);
     } else if (filter === 'recent') {
@@ -799,11 +799,11 @@ export const adminService = {
       const [{ data: usersRows, error: usersErr }, { data: activityRows }] = await Promise.all([
         supabase
           .from('users')
-          .select('id, name, email, username, "createdAt", last_active_at, last_seen, is_verified'),
+          .select('id, name, email, username, "createdAt", last_active_at, last_seen'),
         supabase
-          .from('activities')
-          .select('id, user_id, activity_type, title, description, created_at')
-          .order('created_at', { ascending: false })
+          .from('activity')
+          .select('id, "userId", activity_type, title, time')
+          .order('time', { ascending: false })
           .limit(5000),
       ]);
 
@@ -814,8 +814,8 @@ export const adminService = {
       const users = (usersRows || []) as any[];
       const allActivities = (activityRows || []).map((a: any) => ({
         ...a,
-        userId: a.user_id,
-        time: a.created_at,
+        user_id: a.userId,
+        created_at: a.time,
       }));
       const userMap = new Map<string, any>();
       users.forEach((u) => userMap.set(u.id, u));
