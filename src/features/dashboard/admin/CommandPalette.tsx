@@ -31,6 +31,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose,
           { id: 'tab-users', type: 'tab', title: 'Go to Users', icon: 'people', action: () => onNavigate('users') },
           { id: 'tab-rooms', type: 'tab', title: 'Go to Rooms', icon: 'hub', action: () => onNavigate('rooms') },
           { id: 'tab-plans', type: 'tab', title: 'Go to Plans', icon: 'auto_awesome', action: () => onNavigate('plans') },
+          { id: 'tab-updates', type: 'tab', title: 'Go to Product Updates', icon: 'campaign', action: () => onNavigate('updates') },
           { id: 'tab-system', type: 'tab', title: 'Go to System', icon: 'settings', action: () => onNavigate('system') }
         ]);
         return;

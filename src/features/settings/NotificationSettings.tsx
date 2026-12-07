@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { supabase } from '../../lib/supabase';
 import { UserPreferences } from '../../types/index';
 import {
   getNotificationStatus,
@@ -121,6 +122,17 @@ const NotificationSettings: React.FC = () => {
       ...currentSettings,
       [key]: !currentSettings[key]
     };
+
+    if (key === 'productUpdates') {
+      const optedOut = !newSettings.productUpdates;
+      supabase
+        .from('users')
+        .update({ email_product_updates_opt_out: optedOut })
+        .eq('id', user.id)
+        .then(({ error }) => {
+          if (error) console.warn('[NotificationSettings] Failed to sync email opt-out:', error.message);
+        });
+    }
 
     updateProfile({
       preferences: {
@@ -285,10 +297,14 @@ const NotificationSettings: React.FC = () => {
               { key: 'newPlanSuggestions', icon: 'auto_awesome', title: 'New Plan Suggestions', desc: 'Receive suggestions from our AI' },
               { key: 'streakNotifications', icon: 'local_fire_department', title: 'Streak Notifications', desc: 'Stay motivated by tracking streaks' },
               { key: 'taskOverdueAlerts', icon: 'task_alt', title: 'Task Overdue Alerts', desc: 'Get notified when a task is overdue' },
+              { key: 'productUpdates', icon: 'campaign', title: 'Product Update Emails', desc: 'Receive release notes & feature announcements' },
             ].map((item, idx) => {
               const settingsKey = item.key as keyof UserPreferences['notifications'];
+              const isChecked = item.key === 'productUpdates'
+                ? preferences[settingsKey] !== false
+                : !!preferences[settingsKey];
               return (
-                <div key={idx} className={`p-4 flex items-center justify-between ${idx !== 3 ? 'border-b border-border-light dark:border-border-dark' : ''}`}>
+                <div key={idx} className={`p-4 flex items-center justify-between ${idx !== 4 ? 'border-b border-border-light dark:border-border-dark' : ''}`}>
                   <div className="flex items-center gap-3">
                     <div className="h-10 w-10 rounded-full bg-primary/10 text-primary flex items-center justify-center">
                       <span className="material-symbols-outlined">{item.icon}</span>
@@ -302,7 +318,7 @@ const NotificationSettings: React.FC = () => {
                     <input
                       type="checkbox"
                       className="sr-only peer"
-                      checked={!!preferences[settingsKey]}
+                      checked={isChecked}
                       onChange={() => toggleSetting(settingsKey)}
                     />
                     <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>

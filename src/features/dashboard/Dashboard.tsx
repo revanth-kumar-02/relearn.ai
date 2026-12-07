@@ -13,6 +13,7 @@ import { discoverMentors } from '../../services/api/dataService';
 import { User } from '../../types/index';
 import { ThemeToggle } from '../../components/common/ThemeToggle';
 import { createFallbackSVG } from '../../utils/createFallbackImage';
+import { productAnnouncementService } from '../../services/api/productAnnouncementService';
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
@@ -71,14 +72,27 @@ const Dashboard: React.FC = () => {
     const firstDayOfMonth = new Date(currentYear, currentMonthIdx, 1).getDay();
 
     const [selectedDay, setSelectedDay] = useState<number>(today.getDate());
+    const [unreadUpdatesCount, setUnreadUpdatesCount] = useState<number>(0);
+
+    useEffect(() => {
+        if (!user?.id) return;
+        let active = true;
+        productAnnouncementService
+            .getPublishedInAppAnnouncements(user.id)
+            .then((items) => {
+                if (active) setUnreadUpdatesCount(items.filter((i) => !i.is_read).length);
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, [user?.id]);
 
     const hasUnreadNotifications = useMemo(() => 
-        (notifications || []).some(n => !n.read),
-    [notifications]);
+        (notifications || []).some(n => !n.read) || unreadUpdatesCount > 0,
+    [notifications, unreadUpdatesCount]);
 
     const unreadCount = useMemo(() => 
-        (notifications || []).filter(n => !n.read).length,
-    [notifications]);
+        (notifications || []).filter(n => !n.read).length + unreadUpdatesCount,
+    [notifications, unreadUpdatesCount]);
 
     const greeting = useMemo(() => {
         const hour = new Date().getHours();

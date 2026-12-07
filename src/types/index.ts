@@ -113,6 +113,7 @@ export interface UserPreferences {
     newPlanSuggestions: boolean;
     streakNotifications: boolean;
     taskOverdueAlerts: boolean;
+    productUpdates?: boolean;
   };
 }
 

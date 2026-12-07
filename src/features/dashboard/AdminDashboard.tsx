@@ -22,8 +22,9 @@ import SystemStatusPanel from './admin/SystemStatusPanel';
 import AuditLogPanel from './admin/AuditLogPanel';
 import MarathonManager from './admin/MarathonManager';
 import BroadcastPanel from './admin/BroadcastPanel';
+import ProductUpdatesPanel from './admin/ProductUpdatesPanel';
 
-type AdminTab = 'overview' | 'users' | 'plans' | 'rooms' | 'feedback' | 'system' | 'broadcast' | 'audit' | 'marathons' | 'health' | 'errors' | 'quality';
+type AdminTab = 'overview' | 'users' | 'plans' | 'rooms' | 'feedback' | 'system' | 'updates' | 'broadcast' | 'audit' | 'marathons' | 'health' | 'errors' | 'quality';
 
 const AdminDashboard: React.FC = () => {
     const [searchParams, setSearchParams] = useSearchParams();
@@ -261,7 +262,7 @@ const AdminDashboard: React.FC = () => {
                     className="w-full lg:w-auto max-w-full bg-white dark:bg-surface-dark p-1.5 sm:p-2 rounded-2xl border border-border-light dark:border-border-dark shadow-sm overflow-x-auto no-scrollbar"
                 >
                     <div className="flex items-center gap-1.5 sm:gap-2 min-w-max">
-                        {(['overview', 'users', 'plans', 'rooms', 'system'] as AdminTab[]).map(tab => (
+                        {(['overview', 'users', 'plans', 'rooms', 'updates', 'system'] as AdminTab[]).map(tab => (
                             <button
                                 key={tab}
                                 onClick={() => { setActiveTab(tab); triggerHaptic('light'); }}
@@ -271,14 +272,14 @@ const AdminDashboard: React.FC = () => {
                                     : 'text-text-secondary-light hover:text-indigo-600'
                                 }`}
                             >
-                                {tab}
+                                {tab === 'updates' ? 'Product Updates' : tab}
                             </button>
                         ))}
                     </div>
                 </nav>
             </header>
 
-            {!['overview', 'users', 'plans', 'rooms', 'system'].includes(activeTab) && (
+            {!['overview', 'users', 'plans', 'rooms', 'updates', 'system'].includes(activeTab) && (
                 <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-slate-450 dark:text-stone-400">
                     <button 
                         onClick={() => { setActiveTab('overview'); triggerHaptic('light'); }}
@@ -373,6 +374,10 @@ const AdminDashboard: React.FC = () => {
                                     handlePostAnnouncement={handlePostAnnouncement}
                                     handleDeleteAnnouncement={handleDeleteAnnouncement}
                                 />
+                            )}
+
+                            {activeTab === 'updates' && (
+                                <ProductUpdatesPanel setToast={setToast} />
                             )}
 
                             {activeTab === 'broadcast' && (

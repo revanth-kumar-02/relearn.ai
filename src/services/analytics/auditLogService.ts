@@ -29,6 +29,8 @@ export type AuditAction =
   | 'room.delete'
   | 'announcement.create'
   | 'announcement.delete'
+  | 'product_announcement.save_draft'
+  | 'product_announcement.publish'
   | 'system.maintenance_toggle'
   | 'system.status_update'
   | 'feedback.delete'
@@ -44,6 +46,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'room.delete': 'Force-closed study room',
   'announcement.create': 'Created announcement',
   'announcement.delete': 'Deleted announcement',
+  'product_announcement.save_draft': 'Saved product update draft',
+  'product_announcement.publish': 'Published product update',
   'system.maintenance_toggle': 'Toggled maintenance mode',
   'system.status_update': 'Updated system status',
   'feedback.delete': 'Deleted feedback',

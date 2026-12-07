@@ -46,7 +46,8 @@ export const defaultPreferences: UserPreferences = {
     progressUpdates: true,
     newPlanSuggestions: false,
     streakNotifications: true,
-    taskOverdueAlerts: true
+    taskOverdueAlerts: true,
+    productUpdates: true
   }
 };
 
