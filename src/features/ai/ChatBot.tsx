@@ -8,6 +8,7 @@ import { useData } from '../../contexts/DataContext';
 import { getContentLanguageLabel } from '../../services/api/youtubeService';
 import { adminService } from '../../services/api/adminService';
 import LunaMark from '../../components/common/LunaMark';
+import LunaWordmark from '../../components/common/LunaWordmark';
 
 interface ChatBotProps {
   isOpen: boolean;
@@ -139,21 +140,23 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
         `}
       >
         {/* Header */}
-        <div className="p-4 border-b border-border-light dark:border-border-dark flex items-center justify-between bg-gradient-to-r from-zinc-900 to-slate-900 text-white md:rounded-none rounded-t-3xl shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-white/15 border border-white/15 flex items-center justify-center shrink-0">
-              <LunaMark size="sm" animate={false} className="text-white" />
+        <div className="px-4 py-3.5 border-b border-border-light dark:border-border-dark flex items-center justify-between bg-surface-light/95 dark:bg-zinc-900/95 backdrop-blur-md text-zinc-900 dark:text-zinc-100 md:rounded-none rounded-t-3xl shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-zinc-900/5 dark:bg-white/10 border border-zinc-900/10 dark:border-white/15 flex items-center justify-center shrink-0">
+              <LunaMark size="sm" animate={false} className="text-primary dark:text-blue-400" />
             </div>
-            <div>
-              <h3 className="font-bold text-sm">Luna</h3>
-              <p className="text-[10px] opacity-80 uppercase tracking-widest">
+            <div className="min-w-0 flex flex-col justify-center">
+              <h3 className="flex items-center leading-none text-zinc-900 dark:text-zinc-100">
+                <LunaWordmark height={26} />
+              </h3>
+              <p className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-[0.14em] mt-1 truncate">
                 {isStreaming ? (
-                  <span className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
+                  <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                    <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
                     Typing...
                   </span>
                 ) : (
-                  'Your learning companion.'
+                  'YOUR LEARNING COMPANION'
                 )}
               </p>
             </div>
@@ -162,7 +165,7 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
             type="button"
             onClick={onClose}
             aria-label="Close Luna"
-            className="p-2 hover:bg-white/10 rounded-full transition-colors"
+            className="p-2 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-900/5 dark:hover:bg-white/10 rounded-full transition-colors shrink-0"
           >
             <span className="material-symbols-outlined">close</span>
           </button>

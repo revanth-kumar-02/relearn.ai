@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import LunaMark from '../../components/common/LunaMark';
+import LunaWordmark from '../../components/common/LunaWordmark';
 
 interface LunaEntryCardProps {
   onMeetLuna: () => void;
@@ -39,8 +40,9 @@ export const LunaEntryCard: React.FC<LunaEntryCardProps> = ({ onMeetLuna }) => {
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-2xl sm:text-[1.75rem] font-bold tracking-tight text-stone-900 dark:text-zinc-100 leading-tight">
-              Meet Luna
+            <h3 className="flex items-center gap-2 text-2xl sm:text-[1.75rem] font-bold tracking-tight text-stone-900 dark:text-zinc-100 leading-tight">
+              <span>Meet</span>
+              <LunaWordmark height={32} className="translate-y-[1px]" />
             </h3>
             <p className="text-sm sm:text-[15px] font-medium text-stone-600 dark:text-zinc-300 leading-relaxed">
               Your learning journey deserves a better starting point.
