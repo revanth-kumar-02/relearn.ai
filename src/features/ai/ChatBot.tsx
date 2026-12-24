@@ -33,11 +33,12 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
   const { user } = useAuth();
   const { contentLanguage } = useData();
 
-  const firstName = user?.name?.split(' ')[0] || '';
-  const [messages, setMessages] = useState<{ role: 'user' | 'bot'; text: string }[]>([
+  const firstName = user?.name?.trim().split(/\s+/)[0] || '';
+  const greetingSalutation = firstName ? `Hey, ${firstName}!` : 'Hey there!';
+  const [messages, setMessages] = useState<{ role: 'user' | 'bot'; text: string }[]>(() => [
     {
       role: 'bot',
-      text: `Hi${firstName ? ` ${firstName}` : ''}! I'm Luna, your learning companion. Tell me what you want to learn, and we'll turn it into a structured plan together.`
+      text: `${greetingSalutation} What are we learning today?\n\nTell me what you're working on, and we'll figure it out together.`
     }
   ]);
   const [input, setInput] = useState('');
