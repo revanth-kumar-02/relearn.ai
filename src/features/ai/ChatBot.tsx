@@ -6,23 +6,39 @@ import remarkGfm from 'remark-gfm';
 import { normalizeMarkdown, markdownTableComponents } from '../../utils/markdownUtils';
 import { useData } from '../../contexts/DataContext';
 import { getContentLanguageLabel } from '../../services/api/youtubeService';
-import { CHAT_PERSONAS, ChatPersonaId, getPersona, getSelectedPersonaId, setSelectedPersonaId } from '../../services/ai/chatPersonas';
 import { adminService } from '../../services/api/adminService';
+import LunaMark from '../../components/common/LunaMark';
 
 interface ChatBotProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+function buildLunaSystemPrompt(language: string, userContext?: string): string {
+  return `You are Luna, Relearn.ai's learning companion.
+${userContext ? `User Profile Context:\n${userContext}` : ''}
+Adapt your explanation depth, pacing, and tone naturally to the user's request.
+You help learners:
+- Understand concepts clearly with practical examples
+- Create, refine, and follow structured learning plans
+- Debug code and reason through programming problems
+- Prepare for exams and revise effectively
+- Receive constructive, encouraging feedback
+
+Be concise, clear, and helpful. Use markdown formatting where useful.
+IMPORTANT: ALWAYS RESPOND IN ${language}. Keep technical terms in English.`;
+}
+
 const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
   const { user } = useAuth();
   const { contentLanguage } = useData();
-  const [personaId, setPersonaId] = useState<ChatPersonaId>(getSelectedPersonaId());
-  const [showPersonaPicker, setShowPersonaPicker] = useState(false);
-  const persona = getPersona(personaId);
 
+  const firstName = user?.name?.split(' ')[0] || '';
   const [messages, setMessages] = useState<{ role: 'user' | 'bot'; text: string }[]>([
-    { role: 'bot', text: `Hi ${user?.name.split(' ')[0] || ''}! I'm your ReLearn.ai study assistant. How can I help you with your learning journey today?` }
+    {
+      role: 'bot',
+      text: `Hi${firstName ? ` ${firstName}` : ''}! I'm Luna, your learning companion. Tell me what you want to learn, and we'll turn it into a structured plan together.`
+    }
   ]);
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
@@ -30,25 +46,12 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
   const streamingIndexRef = useRef<number>(-1);
 
   const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
   useEffect(() => {
     scrollToBottom();
   }, [messages, scrollToBottom]);
-
-  const handlePersonaChange = (id: ChatPersonaId) => {
-    setPersonaId(id);
-    setSelectedPersonaId(id);
-    const p = getPersona(id);
-    setMessages([
-      { role: 'bot', text: id === 'default' 
-        ? `Hi ${user?.name.split(' ')[0] || ''}! I'm your ReLearn.ai study assistant. How can I help you?`
-        : `${p.icon === 'local_fire_department' ? '🔥' : '✨'} **${p.name} activated!** ${p.description}. Let's go!` 
-      }
-    ]);
-    setShowPersonaPicker(false);
-  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,7 +65,6 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
     setInput('');
     setIsStreaming(true);
 
-    // Add user message and an empty bot message placeholder
     setMessages(prev => {
       const updated = [...prev, { role: 'user' as const, text: userMessage }, { role: 'bot' as const, text: '' }];
       streamingIndexRef.current = updated.length - 1;
@@ -84,15 +86,13 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
         Preferred Study Time: ${user.preferredStudyTime}
       ` : undefined;
 
-      // Generate persona-specific system prompt
       const lang = getContentLanguageLabel(contentLanguage);
-      const personaPrompt = persona.systemPrompt(lang, userContext);
+      const lunaPrompt = buildLunaSystemPrompt(lang, userContext);
 
       await sendChatMessageStreaming(
         userMessage,
         history,
         (accumulatedText) => {
-          // Update the bot message in-place as chunks arrive
           setMessages(prev => {
             const updated = [...prev];
             const idx = streamingIndexRef.current;
@@ -104,14 +104,14 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
         },
         lang,
         userContext,
-        personaPrompt
+        lunaPrompt
       );
-    } catch (error) {
+    } catch {
       setMessages(prev => {
         const updated = [...prev];
         const idx = streamingIndexRef.current;
         if (idx >= 0 && idx < updated.length) {
-          updated[idx] = { ...updated[idx], text: "Sorry, I encountered an error. Please try again." };
+          updated[idx] = { ...updated[idx], text: 'Sorry, I encountered an error. Please try again.' };
         }
         return updated;
       });
@@ -125,99 +125,63 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
     <>
       {/* Backdrop for mobile */}
       {isOpen && (
-        <div 
+        <div
           className="fixed inset-0 bg-black/20 backdrop-blur-sm z-[70] md:hidden animate-fade-in"
           onClick={onClose}
-        ></div>
+        />
       )}
 
       {/* Chat Panel */}
-      <div 
-        className={`fixed z-[80] bg-surface-light dark:bg-surface-dark shadow-2xl border-l border-border-light dark:border-border-dark transition-transform duration-500 ease-in-out
+      <div
+        className={`fixed z-[80] flex flex-col bg-surface-light dark:bg-surface-dark shadow-2xl border-l border-border-light dark:border-border-dark transition-transform duration-500 ease-in-out
           bottom-0 right-0 w-full h-[80vh] rounded-t-3xl md:h-screen md:w-[400px] md:rounded-none
           ${isOpen ? 'translate-y-0 md:translate-x-0' : 'translate-y-full md:translate-y-0 md:translate-x-full'}
         `}
       >
         {/* Header */}
-        <div className={`p-4 border-b border-border-light dark:border-border-dark flex items-center justify-between bg-gradient-to-r ${persona.color} text-white md:rounded-none rounded-t-3xl transition-all duration-300`}>
+        <div className="p-4 border-b border-border-light dark:border-border-dark flex items-center justify-between bg-gradient-to-r from-zinc-900 to-slate-900 text-white md:rounded-none rounded-t-3xl shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center">
-              <span className="material-symbols-outlined">{persona.icon}</span>
+            <div className="w-10 h-10 rounded-full bg-white/15 border border-white/15 flex items-center justify-center shrink-0">
+              <LunaMark size="sm" animate={false} className="text-white" />
             </div>
             <div>
-              <h3 className="font-bold text-sm">{persona.name}</h3>
+              <h3 className="font-bold text-sm">Luna</h3>
               <p className="text-[10px] opacity-80 uppercase tracking-widest">
                 {isStreaming ? (
                   <span className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                    <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
                     Typing...
                   </span>
-                ) : persona.description}
+                ) : (
+                  'Your learning companion.'
+                )}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1">
-            <button 
-              onClick={() => setShowPersonaPicker(!showPersonaPicker)}
-              className="p-2 hover:bg-white/10 rounded-full transition-colors"
-              title="Switch AI Persona"
-            >
-              <span className="material-symbols-outlined text-xl">swap_horiz</span>
-            </button>
-            <button 
-              onClick={onClose}
-              className="p-2 hover:bg-white/10 rounded-full transition-colors"
-            >
-              <span className="material-symbols-outlined">close</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Luna"
+            className="p-2 hover:bg-white/10 rounded-full transition-colors"
+          >
+            <span className="material-symbols-outlined">close</span>
+          </button>
         </div>
 
-        {/* Persona Picker Dropdown */}
-        {showPersonaPicker && (
-          <>
-            <div className="fixed inset-0 z-[1]" onClick={() => setShowPersonaPicker(false)} />
-            <div className="absolute top-16 left-2 right-2 z-[2] bg-surface-light dark:bg-surface-dark rounded-2xl border border-border-light dark:border-border-dark shadow-2xl p-2 max-h-[60vh] overflow-y-auto no-scrollbar animate-fade-in">
-              <p className="text-[9px] font-black uppercase tracking-widest text-text-secondary-light px-3 py-2">Choose AI Persona</p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {CHAT_PERSONAS.map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => handlePersonaChange(p.id)}
-                    className={`flex items-center gap-2.5 p-2.5 rounded-xl text-left transition-all hover:scale-[1.02] active:scale-95 ${
-                      personaId === p.id 
-                        ? 'bg-gradient-to-r ' + p.color + ' text-white shadow-lg' 
-                        : 'hover:bg-gray-50 dark:hover:bg-stone-800'
-                    }`}
-                  >
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      personaId === p.id ? 'bg-white/20' : 'bg-gray-100 dark:bg-stone-700'
-                    }`}>
-                      <span className="material-symbols-outlined text-base">{p.icon}</span>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold truncate">{p.name}</p>
-                      <p className={`text-[9px] truncate ${personaId === p.id ? 'opacity-70' : 'text-text-secondary-light'}`}>{p.description}</p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </>
-        )}
-
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 h-[calc(100%-130px)] no-scrollbar">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
           {messages.map((msg, i) => (
-            <div 
-              key={i} 
+            <div
+              key={i}
               className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-fade-in`}
             >
-              <div className={`max-w-[80%] p-3 rounded-2xl text-sm ${
-                msg.role === 'user' 
-                  ? 'bg-indigo-600 text-white rounded-tr-none' 
-                  : 'bg-gray-100 dark:bg-gray-800 text-text-primary-light dark:text-text-primary-dark rounded-tl-none'
-              }`}>
+              <div
+                className={`max-w-[80%] p-3 rounded-2xl text-sm ${
+                  msg.role === 'user'
+                    ? 'bg-indigo-600 text-white rounded-tr-none'
+                    : 'bg-gray-100 dark:bg-gray-800 text-text-primary-light dark:text-text-primary-dark rounded-tl-none'
+                }`}
+              >
                 {msg.role === 'bot' ? (
                   msg.text ? (
                     <div className="prose-content leading-relaxed markdown-body">
@@ -229,17 +193,15 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
                       </ReactMarkdown>
                     </div>
                   ) : (
-                    /* Streaming placeholder — show typing dots while text is empty */
                     <div className="flex gap-1 py-1">
-                      <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce"></div>
-                      <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:0.2s]"></div>
-                      <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:0.4s]"></div>
+                      <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce" />
+                      <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:0.2s]" />
+                      <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:0.4s]" />
                     </div>
                   )
                 ) : (
                   msg.text
                 )}
-                {/* Streaming cursor indicator */}
                 {isStreaming && i === streamingIndexRef.current && msg.text && (
                   <span className="inline-block w-0.5 h-4 bg-indigo-500 ml-0.5 animate-pulse align-text-bottom" />
                 )}
@@ -250,22 +212,23 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Input */}
-        <form 
+        <form
           onSubmit={handleSend}
-          className="p-4 border-t border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark absolute bottom-0 w-full"
+          className="p-4 border-t border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark shrink-0"
         >
           <div className="relative flex items-center">
-            <input 
-              type="text" 
+            <input
+              type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={isStreaming ? "Wait for response..." : `Ask ${persona.name}...`}
+              placeholder={isStreaming ? 'Wait for response...' : 'Ask Luna...'}
               disabled={isStreaming}
               className="w-full p-3 pr-12 rounded-xl bg-gray-50 dark:bg-background-dark border border-border-light dark:border-border-dark outline-none focus:ring-2 focus:ring-indigo-500/30 transition-all text-sm disabled:opacity-50"
             />
-            <button 
+            <button
               type="submit"
               disabled={isStreaming || !input.trim()}
+              aria-label="Send message"
               className="absolute right-2 p-2 text-indigo-600 hover:scale-110 transition-transform disabled:opacity-50 disabled:hover:scale-100"
             >
               <span className="material-symbols-outlined">send</span>

@@ -45,8 +45,8 @@ const tutorialSequences: Record<string, any[]> = {
     },
     {
       target: 'tutorial-chatbot',
-      title: 'AI Assistant',
-      content: 'Ask the AI assistant questions while learning.',
+      title: 'Meet Luna',
+      content: 'Ask Luna, your learning companion, whenever you need help.',
       position: 'left' as const
     }
   ],

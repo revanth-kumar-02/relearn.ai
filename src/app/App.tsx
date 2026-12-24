@@ -76,11 +76,18 @@ const PageLoader = () => (
 
 import { AnimatePresence, motion } from 'motion/react';
 import { triggerHaptic } from '../utils/haptics';
+import LunaMark from '../components/common/LunaMark';
 
 const AppContent: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [isChatOpen, setIsChatOpen] = useState(false);
+
+  useEffect(() => {
+    const handleOpenLuna = () => setIsChatOpen(true);
+    window.addEventListener('relearn:open-luna', handleOpenLuna);
+    return () => window.removeEventListener('relearn:open-luna', handleOpenLuna);
+  }, []);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(() => {
     const saved = localStorage.getItem('relearn_sidebar_expanded');
     return saved !== null ? JSON.parse(saved) : true;
@@ -584,10 +591,10 @@ const AppContent: React.FC = () => {
               whileTap={{ scale: 0.9 }}
               id="tutorial-chatbot"
               onClick={() => { triggerHaptic('light'); setIsChatOpen(true); }}
-              className={`fixed right-6 h-14 w-14 bg-gradient-to-tr from-indigo-600 to-primary text-white rounded-full shadow-2xl shadow-indigo-500/30 flex items-center justify-center z-50 transition-all ${showMobileNav ? 'bottom-[6.5rem]' : 'bottom-6'} md:bottom-8`}
-              aria-label="Open AI Learning Assistant"
+              className={`fixed right-6 h-14 w-14 bg-zinc-900 dark:bg-zinc-900 border border-white/15 text-white rounded-full shadow-2xl shadow-black/30 flex items-center justify-center z-50 transition-all hover:border-primary/50 ${showMobileNav ? 'bottom-[6.5rem]' : 'bottom-6'} md:bottom-8`}
+              aria-label="Open Luna, your learning companion"
             >
-              <Icon name="psychology" className="text-3xl" />
+              <LunaMark size="sm" animate={false} className="text-white" />
             </motion.button>
             <ChatBot isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} />
           </Suspense>

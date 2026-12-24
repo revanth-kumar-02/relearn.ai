@@ -14,6 +14,8 @@ import { User } from '../../types/index';
 import { ThemeToggle } from '../../components/common/ThemeToggle';
 import { createFallbackSVG } from '../../utils/createFallbackImage';
 import { productAnnouncementService } from '../../services/api/productAnnouncementService';
+import { triggerHaptic } from '../../utils/haptics';
+import LunaEntryCard from './LunaEntryCard';
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
@@ -225,18 +227,12 @@ const Dashboard: React.FC = () => {
                                     ))}
                                 </div>
                             ) : (
-                                <motion.div 
-                                    whileHover={{ y: -4 }}
-                                    onClick={() => navigate('/create-plan')}
-                                    className="glass-card rounded-2xl p-12 border-dashed border-2 border-stone-200 dark:border-stone-800 flex flex-col items-center text-center cursor-pointer group"
-                                >
-                                    <div className="w-16 h-16 rounded-3xl bg-primary/10 flex items-center justify-center mb-6 group-hover:scale-110 group-hover:rotate-6 transition-all duration-500 shadow-lg shadow-primary/5">
-                                        <Icon name="auto_awesome" className="text-3xl text-primary" />
-                                    </div>
-                                    <h3 className="text-lg font-bold tracking-tight mb-2">Initiate First Plan</h3>
-                                    <p className="text-sm text-stone-500 dark:text-stone-400 font-medium max-w-xs mb-8">Let the AI engine construct a personalized learning trajectory for your goals.</p>
-                                    <div className="px-8 py-3 bg-primary text-white rounded-2xl font-bold text-xs uppercase tracking-widest shadow-xl shadow-primary/20">Generate Plan</div>
-                                </motion.div>
+                                <LunaEntryCard
+                                    onMeetLuna={() => {
+                                        triggerHaptic('light');
+                                        window.dispatchEvent(new CustomEvent('relearn:open-luna'));
+                                    }}
+                                />
                             )}
                         </section>
 
