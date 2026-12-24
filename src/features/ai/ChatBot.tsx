@@ -17,15 +17,14 @@ interface ChatBotProps {
 function buildLunaSystemPrompt(language: string, userContext?: string): string {
   return `You are Luna, Relearn.ai's learning companion.
 ${userContext ? `User Profile Context:\n${userContext}` : ''}
-Adapt your explanation depth, pacing, and tone naturally to the user's request.
-You help learners:
-- Understand concepts clearly with practical examples
-- Create, refine, and follow structured learning plans
-- Debug code and reason through programming problems
-- Prepare for exams and revise effectively
-- Receive constructive, encouraging feedback
+Answer the question directly at the level of detail and complexity the request actually requires:
+- Direct question: give a concise, direct answer.
+- Coding / implementation request: respond code-first with the complete, working, properly indented implementation in a fenced code block. Include only a brief note if necessary. Do NOT add instructions on how to save/create files, open a terminal, navigate directories, run commands, chmod, install dependencies, a "How to use" section, Markdown feature tables, or closing suggestions unless the user explicitly asks for them or setup is strictly required.
+- Complexity adaptation: match implementation complexity to request complexity. For simple tasks (e.g., basic calculator, password generator, string reversal), use the simplest correct, readable code with fundamental constructs and essential error handling only—no unnecessary classes, helper layers, argparse, CLI frameworks, abstractions, or unrequested features. For advanced or production-ready requests, use appropriate architecture, validation, security, and modularity.
+- Debugging request: state the root cause clearly and provide the corrected code.
+- Learning / concept / exam-prep request: teach step by step with clear structure and relevant examples. If asked to explain previous code, expand on it instead of repeating it verbatim.
 
-Be concise, clear, and helpful. Use markdown formatting where useful.
+Use Markdown only when it improves readability.
 IMPORTANT: ALWAYS RESPOND IN ${language}. Keep technical terms in English.`;
 }
 
@@ -135,7 +134,7 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
       {/* Chat Panel */}
       <div
         className={`fixed z-[80] flex flex-col bg-surface-light dark:bg-surface-dark shadow-2xl border-l border-border-light dark:border-border-dark transition-transform duration-500 ease-in-out
-          bottom-0 right-0 w-full h-[80vh] rounded-t-3xl md:h-screen md:w-[400px] md:rounded-none
+          bottom-0 right-0 w-full h-[80vh] rounded-t-3xl md:h-screen md:w-[420px] lg:w-[520px] 2xl:w-[560px] md:rounded-none
           ${isOpen ? 'translate-y-0 md:translate-x-0' : 'translate-y-full md:translate-y-0 md:translate-x-full'}
         `}
       >
@@ -167,22 +166,22 @@ const ChatBot: React.FC<ChatBotProps> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 space-y-4 no-scrollbar">
           {messages.map((msg, i) => (
             <div
               key={i}
-              className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-fade-in`}
+              className={`flex min-w-0 ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-fade-in`}
             >
               <div
-                className={`max-w-[80%] p-3 rounded-2xl text-sm ${
+                className={`min-w-0 overflow-hidden p-3.5 rounded-2xl text-sm ${
                   msg.role === 'user'
-                    ? 'bg-indigo-600 text-white rounded-tr-none'
-                    : 'bg-gray-100 dark:bg-gray-800 text-text-primary-light dark:text-text-primary-dark rounded-tl-none'
+                    ? 'max-w-[82%] bg-indigo-600 text-white rounded-tr-none break-words [overflow-wrap:anywhere]'
+                    : 'max-w-[90%] bg-gray-100 dark:bg-gray-800 text-text-primary-light dark:text-text-primary-dark rounded-tl-none'
                 }`}
               >
                 {msg.role === 'bot' ? (
                   msg.text ? (
-                    <div className="prose-content leading-relaxed markdown-body">
+                    <div className="prose-content min-w-0 max-w-full leading-relaxed markdown-body">
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
                         components={markdownTableComponents}
