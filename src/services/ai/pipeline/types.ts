@@ -109,10 +109,18 @@ export interface AIRequestOptions {
   readonly disableFallback?: boolean;
 }
 
+export interface AIChatMessage {
+  /** Strictly user or assistant — system prompts may only come from AIRequest.systemPrompt. */
+  readonly role: 'user' | 'assistant';
+  readonly content: string;
+}
+
 export interface AIRequest {
   readonly task: AITask;
   readonly prompt: string;
   readonly systemPrompt?: string;
+  /** Optional structured multi-turn conversation history (backward-compatible). */
+  readonly messages?: readonly AIChatMessage[];
   readonly options?: AIRequestOptions;
 }
 

@@ -76,9 +76,9 @@ export const TASK_CONFIGURATIONS: Record<AITask, TaskConfig> = {
   chatbot: {
     task: 'chatbot',
     defaultModelId: AI_MODEL_IDS.GPT_OSS_120B,
-    recommendedTemperature: 0.7,
+    recommendedTemperature: 0.4,
     responseFormat: 'text',
-    description: 'Interactive AI tutor providing conversational guidance and Socratic questioning.',
+    description: 'Interactive AI learning companion (Luna) with proportional, context-aware guidance.',
   },
   flashcards: {
     task: 'flashcards',

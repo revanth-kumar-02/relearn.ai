@@ -248,6 +248,10 @@ export class GroqProvider implements AIInferenceProvider {
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      let lastFinishReason: AIFinishReason | undefined;
+      let lastUsage:
+        | { promptTokens: number; completionTokens: number; totalTokens: number }
+        | undefined;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -268,7 +272,8 @@ export class GroqProvider implements AIInferenceProvider {
               accumulatedText,
               isComplete: true,
               timeToFirstTokenMs,
-              finishReason: 'stop',
+              finishReason: lastFinishReason ?? 'stop',
+              usage: lastUsage,
             };
             return;
           }
@@ -277,8 +282,19 @@ export class GroqProvider implements AIInferenceProvider {
             const dataStr = trimmed.slice(6).trim();
             try {
               const chunk = JSON.parse(dataStr);
+              if (chunk.usage) {
+                lastUsage = {
+                  promptTokens: chunk.usage.prompt_tokens ?? 0,
+                  completionTokens: chunk.usage.completion_tokens ?? 0,
+                  totalTokens: chunk.usage.total_tokens ?? 0,
+                };
+              }
+
               const delta = chunk.choices?.[0]?.delta?.content ?? '';
-              const finishReason = this.mapFinishReason(chunk.choices?.[0]?.finish_reason);
+              const rawFinishReason = chunk.choices?.[0]?.finish_reason;
+              if (typeof rawFinishReason === 'string' && rawFinishReason.trim()) {
+                lastFinishReason = this.mapFinishReason(rawFinishReason);
+              }
 
               if (delta) {
                 if (timeToFirstTokenMs === undefined) {
@@ -293,25 +309,6 @@ export class GroqProvider implements AIInferenceProvider {
                   timeToFirstTokenMs,
                 };
               }
-
-              if (finishReason !== 'unknown' && finishReason !== 'stop') {
-                yield {
-                  textDelta: '',
-                  accumulatedText,
-                  isComplete: true,
-                  timeToFirstTokenMs,
-                  finishReason,
-                  usage: chunk.usage
-                    ? {
-                        promptTokens: chunk.usage.prompt_tokens ?? 0,
-                        completionTokens: chunk.usage.completion_tokens ?? 0,
-                        totalTokens: chunk.usage.total_tokens ?? 0,
-                      }
-                    : undefined,
-                };
-                hasCompleted = true;
-                return;
-              }
             } catch {
               // Ignore partial or unparseable SSE line fragments
             }
@@ -325,7 +322,8 @@ export class GroqProvider implements AIInferenceProvider {
           accumulatedText,
           isComplete: true,
           timeToFirstTokenMs,
-          finishReason: 'stop',
+          finishReason: lastFinishReason ?? 'unknown',
+          usage: lastUsage,
         };
       }
     } catch (err: unknown) {
@@ -346,6 +344,17 @@ export class GroqProvider implements AIInferenceProvider {
         role: 'system',
         content: request.systemPrompt.trim(),
       });
+    }
+
+    if (request.messages && request.messages.length > 0) {
+      for (const msg of request.messages) {
+        // Guardrail: untrusted conversation history may never inject system role messages.
+        if (msg.role !== 'user' && msg.role !== 'assistant') continue;
+        const content = (msg.content || '').trim();
+        if (!content) continue;
+        messages.push({ role: msg.role, content });
+      }
+      return messages;
     }
 
     messages.push({
