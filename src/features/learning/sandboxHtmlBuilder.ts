@@ -25,6 +25,21 @@ function buildIframeBridgeScript(): string {
       window.onerror = function(msg, url, line) {
         window.parent.postMessage({ type: 'CONSOLE_LOG', level: 'error', message: msg + ' (Line: ' + line + ')' }, '*');
       };
+      // Prevent hash-only anchor links from navigating the sandboxed about:srcdoc iframe to the parent origin.
+      document.addEventListener('click', function(e) {
+        var link = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+        if (!link) return;
+        var href = link.getAttribute('href') || '';
+        e.preventDefault();
+        if (href === '#' || href === '#top') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        var target = document.getElementById(href.slice(1));
+        if (target && target.scrollIntoView) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
       (function() {
         var rafId = null;
         function reportMetrics() {

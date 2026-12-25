@@ -273,6 +273,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
   const [isAiLoading, setIsAiLoading] = useState(false);
 
   const [htmlSrcDoc, setHtmlSrcDoc] = useState<string>('');
+  const [previewRunKey, setPreviewRunKey] = useState<number>(0);
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
   const previewStageRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -717,6 +718,7 @@ export const CodePlaygroundModule: React.FC<CodePlaygroundProps> = ({
         }
         setHtmlSrcDoc(bundled.html ? buildHtmlSandboxDoc(bundled.html) : buildSandboxErrorDoc(bundled.warnings.join('\n')));
       }
+      setPreviewRunKey((k) => k + 1);
       setExecutionTime(Number((performance.now() - startTime).toFixed(1)));
       setIsRunning(false);
       return;
@@ -1501,6 +1503,7 @@ ${activeCode.slice(0, 4000)}
             {activeTab === 'preview' && isPreviewLanguage ? (
               vpCategory === 'responsive' ? (
                 <iframe
+                  key={`preview-resp-${previewRunKey}`}
                   ref={previewFrameRef}
                   title="Preview"
                   sandbox="allow-scripts"
@@ -1518,6 +1521,7 @@ ${activeCode.slice(0, 4000)}
                   }}
                 >
                   <iframe
+                    key={`preview-fixed-${previewRunKey}`}
                     ref={previewFrameRef}
                     title="Preview"
                     sandbox="allow-scripts"
