@@ -317,6 +317,30 @@ export class GroqProvider implements AIInferenceProvider {
       }
 
       if (!hasCompleted) {
+        // Flush any trailing SSE line left in buffer without a final newline.
+        const trailing = buffer.trim();
+        if (trailing && trailing.startsWith('data: ') && trailing !== 'data: [DONE]') {
+          try {
+            const chunk = JSON.parse(trailing.slice(6).trim());
+            if (chunk.usage) {
+              lastUsage = {
+                promptTokens: chunk.usage.prompt_tokens ?? 0,
+                completionTokens: chunk.usage.completion_tokens ?? 0,
+                totalTokens: chunk.usage.total_tokens ?? 0,
+              };
+            }
+            const delta = chunk.choices?.[0]?.delta?.content ?? '';
+            const rawFinishReason = chunk.choices?.[0]?.finish_reason;
+            if (typeof rawFinishReason === 'string' && rawFinishReason.trim()) {
+              lastFinishReason = this.mapFinishReason(rawFinishReason);
+            }
+            if (delta) {
+              accumulatedText += delta;
+            }
+          } catch {
+            // Ignore partial trailing frame
+          }
+        }
         yield {
           textDelta: '',
           accumulatedText,

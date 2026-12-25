@@ -18,11 +18,14 @@ async function run() {
   console.log('=== Running Luna Response Policy & Multi-Turn Pipeline Tests ===\n');
 
   // 1. Policy & Temperature
-  assert(LUNA_TEMPERATURE === 0.4, 'LUNA_TEMPERATURE is 0.4');
+  assert(LUNA_TEMPERATURE === 0.35, 'LUNA_TEMPERATURE is 0.35');
   const sys = buildLunaSystemPrompt('English', 'Name: Revanth\nLevel: Beginner');
   assert(sys.includes('You are Luna, Relearn.ai\'s learning companion.'), 'Includes Luna identity');
   assert(sys.includes('Name: Revanth'), 'Includes learner context');
   assert(sys.includes('Respond in English.'), 'Includes target language');
+  assert(sys.includes('Style examples'), 'Includes few-shot examples by default');
+  const sysNoEx = buildLunaSystemPrompt('English', undefined, { includeFewShot: false });
+  assert(!sysNoEx.includes('Style examples'), 'Can disable few-shot examples via option');
 
   // 2. GroqProvider buildMessages: multi-turn + system-role injection defense
   const provider = new GroqProvider({ baseUrl: 'http://localhost/api/groq' });
