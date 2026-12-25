@@ -286,22 +286,31 @@ function executeInWorker(
       }
     };
 
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup(true);
-      resolve({
-        success: false,
-        stdout: '',
-        stderr: `Execution Timeout: Program exceeded ${timeoutMs}ms limit and was terminated.`,
-        exitCode: 124,
-        executionTimeMs: Number((performance.now() - startTime).toFixed(1)),
-        runner: 'local-worker',
-      });
-    }, timeoutMs);
+    const startTimer = (limitMs: number, label: string) =>
+      setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup(true);
+        resolve({
+          success: false,
+          stdout: '',
+          stderr: label,
+          exitCode: 124,
+          executionTimeMs: Number((performance.now() - startTime).toFixed(1)),
+          runner: 'local-worker',
+        });
+      }, limitMs);
+
+    // Allow extra time while WASM runtimes cold-boot from CDN, then enforce strict run timeout.
+    const coldStartMs = key === 'python' ? Math.max(timeoutMs, 60000) : timeoutMs;
+    let timer = startTimer(
+      coldStartMs,
+      `Execution Timeout: Runtime initialization or program exceeded ${coldStartMs}ms limit and was terminated.`
+    );
 
     worker.onmessage = (
       event: MessageEvent<{
+        type?: string;
         stdout?: string;
         stderr?: string;
         exitCode?: number;
@@ -311,6 +320,14 @@ function executeInWorker(
       }>
     ) => {
       if (settled) return;
+      if (event.data?.type === 'runtime_ready') {
+        clearTimeout(timer);
+        timer = startTimer(
+          timeoutMs,
+          `Execution Timeout: Program exceeded ${timeoutMs}ms limit and was terminated.`
+        );
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       const { stdout = '', stderr = '', exitCode = 0, rows, images, loadedPackages } = event.data || {};

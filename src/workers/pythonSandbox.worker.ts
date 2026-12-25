@@ -115,6 +115,8 @@ async function handleRun(code: string, stdin = '') {
   } catch {
     // Let Python execution report ModuleNotFoundError with full traceback if unavailable
   }
+  // Signal main thread that runtime/packages are ready so execution timeout only counts user code.
+  self.postMessage({ type: 'runtime_ready' });
   pyodide.globals.set('__relearn_stdin__', stdin);
   pyodide.globals.set('__relearn_code__', code);
 

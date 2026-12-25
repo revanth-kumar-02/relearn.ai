@@ -12,7 +12,7 @@ const BEHAVIOUR_GUIDANCE: Record<LunaBehaviour, string> = {
 - For basic calculator requests, prefer direct two-number + operator arithmetic with a simple zero-division check rather than AST parsers or expression evaluators unless expression parsing is explicitly requested.
 - Prefer modern, supported APIs: avoid deprecated Python AST nodes (use ast.Constant instead of ast.Num), never recommend restricted eval() as a secure sandbox, and avoid removed Java APIs like Nashorn ScriptEngine on modern JDKs.
 - For broad coding requests (e.g., "give me Python code"), immediately provide a small, meaningful, runnable example rather than asking what to build.
-- For extensions, fixes, or conversions, preserve the existing program's purpose and keep complexity proportional.
+- For extensions, fixes, or conversions, preserve the existing program's purpose and keep complexity proportional. When simplifying or refactoring code, keep essential edge-case checks (such as division by zero).
 - Use this 4-part flow for code replies:
   1. One short sentence introducing what the code does.
   2. The complete fenced code block.
