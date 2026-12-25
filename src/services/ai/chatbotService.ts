@@ -1,4 +1,11 @@
-import { generateAI, generateStreamAI, type AIChatMessage } from "./pipeline";
+import {
+  generateAI,
+  generateStreamAI,
+  AIAbortError,
+  AI_MODEL_IDS,
+  type AIChatMessage,
+  type AIContentPart,
+} from "./pipeline";
 import { sanitizeInput } from "../../utils/sanitize";
 import { buildLunaSystemPrompt, LUNA_TEMPERATURE } from "./lunaPolicy";
 import {
@@ -6,13 +13,24 @@ import {
   buildValidationRetryPrompt,
 } from "./lunaCodeValidator";
 
+export interface LunaAttachment {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'image' | 'text';
+  readonly mimeType: string;
+  /** Data URL for images, or UTF-8 text content for code/text files. */
+  readonly content: string;
+  readonly size: number;
+}
+
 const MAX_VALIDATION_RETRIES = 1;
 
 type ChatHistoryEntry = { role: 'user' | 'model'; parts: { text: string }[] };
 
 function toStructuredMessages(
   history: ChatHistoryEntry[],
-  currentMessage: string
+  currentMessage: string,
+  attachments?: readonly LunaAttachment[]
 ): AIChatMessage[] {
   const messages: AIChatMessage[] = [];
 
@@ -31,8 +49,28 @@ function toStructuredMessages(
   }
 
   const sanitizedCurrent = sanitizeInput(currentMessage).trim();
-  if (sanitizedCurrent) {
-    messages.push({ role: 'user', content: sanitizedCurrent });
+  const textFiles = (attachments || []).filter((a) => a.kind === 'text');
+  const images = (attachments || []).filter((a) => a.kind === 'image');
+
+  let combinedText = sanitizedCurrent;
+  if (textFiles.length > 0) {
+    const fileBlocks = textFiles
+      .map((f) => `\n\n--- Attached file: ${f.name} ---\n\`\`\`\n${f.content.slice(0, 24000)}\n\`\`\``)
+      .join('');
+    combinedText = (combinedText || 'Please review the attached file(s).') + fileBlocks;
+  }
+
+  if (images.length > 0) {
+    const parts: AIContentPart[] = [
+      { type: 'text', text: combinedText || 'Please analyze the attached image(s).' },
+      ...images.map((img) => ({
+        type: 'image_url' as const,
+        image_url: { url: img.content },
+      })),
+    ];
+    messages.push({ role: 'user', content: parts });
+  } else if (combinedText.trim()) {
+    messages.push({ role: 'user', content: combinedText });
   }
 
   return messages;
@@ -134,25 +172,36 @@ export const sendChatMessageStreaming = async (
   onChunk: (accumulatedText: string) => void,
   language: string = 'English',
   userContext?: string,
-  overrideSystemPrompt?: string
+  overrideSystemPrompt?: string,
+  signal?: AbortSignal,
+  attachments?: readonly LunaAttachment[]
 ): Promise<string> => {
   const sanitizedUserContext = userContext ? sanitizeInput(userContext) : undefined;
   const systemPrompt = overrideSystemPrompt?.trim() || buildLunaSystemPrompt(language, sanitizedUserContext);
   const sanitizedMessage = sanitizeInput(message);
-  const messages = toStructuredMessages(history, message);
+  const hasImages = Boolean(attachments?.some((a) => a.kind === 'image'));
+  const overrideModel = hasImages ? AI_MODEL_IDS.QWEN_VISION : undefined;
+  const promptText =
+    sanitizedMessage.trim() ||
+    (hasImages ? 'Please analyze the attached image(s).' : 'Please review the attached file(s).');
+  const messages = toStructuredMessages(history, message, attachments);
+
+  let accumulated = '';
+  let retryAccumulated = '';
 
   try {
-    let accumulated = '';
     let finalFinishReason: string | undefined;
     let noticeAppended = false;
 
     for await (const chunk of generateStreamAI({
       task: 'chatbot',
-      prompt: sanitizedMessage,
+      prompt: promptText,
       systemPrompt,
       messages,
       options: {
         temperature: LUNA_TEMPERATURE,
+        signal,
+        overrideModel,
       },
     })) {
       if (chunk.textDelta) {
@@ -169,6 +218,10 @@ export const sendChatMessageStreaming = async (
           onChunk(accumulated);
         }
       }
+    }
+
+    if (signal?.aborted) {
+      return accumulated;
     }
 
     if (accumulated) {
@@ -188,18 +241,20 @@ export const sendChatMessageStreaming = async (
             },
           ];
 
-          let retryAccumulated = '';
+          retryAccumulated = '';
           let retryFinishReason: string | undefined;
           let retryNoticeAppended = false;
 
           try {
             for await (const chunk of generateStreamAI({
               task: 'chatbot',
-              prompt: sanitizedMessage,
+              prompt: promptText,
               systemPrompt,
               messages: retryMessages,
               options: {
                 temperature: LUNA_TEMPERATURE,
+                signal,
+                overrideModel,
               },
             })) {
               if (chunk.textDelta) {
@@ -218,6 +273,10 @@ export const sendChatMessageStreaming = async (
                   onChunk(retryAccumulated);
                 }
               }
+            }
+
+            if (signal?.aborted) {
+              return retryAccumulated || accumulated;
             }
 
             if (retryAccumulated) {
@@ -239,6 +298,9 @@ export const sendChatMessageStreaming = async (
               return retryAccumulated;
             }
           } catch (retryErr: any) {
+            if (retryErr instanceof AIAbortError || signal?.aborted) {
+              return retryAccumulated || accumulated;
+            }
             console.warn('[ChatBotStream] Validation retry failed:', retryErr?.message || retryErr);
             const fallbackText = accumulated + VALIDATION_FAILURE_NOTICE;
             onChunk(fallbackText);
@@ -262,6 +324,9 @@ export const sendChatMessageStreaming = async (
       return accumulated;
     }
   } catch (error: any) {
+    if (error instanceof AIAbortError || signal?.aborted) {
+      return retryAccumulated || accumulated;
+    }
     console.warn(`[ChatBotStream] Streaming failed:`, error?.message || error);
   }
 

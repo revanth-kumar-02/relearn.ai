@@ -77,20 +77,19 @@ export default async (req: Request, context: Context) => {
   }
 
   const scope = (req.headers.get("x-groq-scope") || "").toLowerCase().trim();
-  let apiKey = "";
+  const planChatKey = (process.env.GROQ_API_KEY_PLAN_CHAT || "").trim();
+  const workspaceKey = (process.env.GROQ_API_KEY_WORKSPACE || "").trim();
+  const defaultKey = (process.env.GROQ_API_KEY || "").trim();
 
-  if (scope === "workspace") {
-    apiKey = (process.env.GROQ_API_KEY_WORKSPACE || "").trim();
-  } else if (scope === "plan_chat") {
-    apiKey = (process.env.GROQ_API_KEY_PLAN_CHAT || "").trim();
-  }
+  // Build ordered, deduplicated failover chain (scoped key first, then alternate/default keys).
+  const orderedKeys = scope === "workspace"
+    ? [workspaceKey, planChatKey, defaultKey]
+    : scope === "plan_chat"
+      ? [planChatKey, workspaceKey, defaultKey]
+      : [defaultKey, planChatKey, workspaceKey];
+  const apiKeys = Array.from(new Set(orderedKeys.filter(Boolean)));
 
-  // Graceful fallback to default GROQ_API_KEY if specific key is not set
-  if (!apiKey) {
-    apiKey = (process.env.GROQ_API_KEY || "").trim();
-  }
-
-  if (!apiKey) {
+  if (apiKeys.length === 0) {
     return new Response(JSON.stringify({ 
       error: `Groq API Key not configured on server${scope ? ` for scope '${scope}'` : ''}.` 
     }), {
@@ -107,14 +106,35 @@ export default async (req: Request, context: Context) => {
   const groqEndpoint = `https://api.groq.com/openai/v1${cleanPath}`;
 
   try {
-    const response = await fetch(groqEndpoint, {
-      method: req.method,
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: req.method !== 'GET' ? await req.text() : undefined,
-    });
+    const requestBody = req.method !== 'GET' ? await req.text() : undefined;
+    let response: Response | null = null;
+
+    for (let i = 0; i < apiKeys.length; i++) {
+      response = await fetch(groqEndpoint, {
+        method: req.method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKeys[i]}`,
+        },
+        body: requestBody,
+      });
+
+      const isFailoverStatus =
+        response.status === 401 || response.status === 403 || response.status === 429;
+      if (!isFailoverStatus || i === apiKeys.length - 1) {
+        break;
+      }
+
+      console.warn(
+        `[groq-proxy] Key #${i + 1} returned HTTP ${response.status}; failing over to backup key #${i + 2}.`
+      );
+      // Cancel unused response body before trying the next key.
+      await response.body?.cancel().catch(() => {});
+    }
+
+    if (!response) {
+      throw new Error("No Groq response received.");
+    }
 
     // Handle streaming vs non-streaming response
     if (response.headers.get("Content-Type")?.includes("text/event-stream")) {

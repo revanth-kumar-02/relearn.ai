@@ -113,6 +113,30 @@ export const MODEL_QWEN_80B: ModelDefinition = {
   },
 };
 
+export const MODEL_QWEN_VISION: ModelDefinition = {
+  id: AI_MODEL_IDS.QWEN_VISION, // 'qwen/qwen3.8-27b'
+  name: 'Qwen 3.8 27B Vision',
+  description: 'Multimodal Groq vision model for analyzing uploaded images and screenshots in Luna.',
+  supportedTasks: ['chatbot'],
+  context: {
+    contextWindow: 131072,
+    maxOutputTokens: 4096,
+  },
+  capabilities: {
+    streaming: true,
+    structuredOutput: false,
+    toolCalling: false,
+    systemPrompt: true,
+    multimodal: true,
+  },
+  defaultConfig: {
+    temperature: 0.35,
+    topP: 0.9,
+    topK: 40,
+    maxTokens: 4096,
+  },
+};
+
 export const MODEL_GEMMA_27B: ModelDefinition = {
   id: AI_MODEL_IDS.GEMMA_27B, // 'Gemma-3-27B'
   name: 'Gemma 3 27B',
@@ -159,6 +183,8 @@ const MODEL_REGISTRY = new Map<string, ModelDefinition>([
   ['qwen3-next-80b-a3b-instruct', MODEL_QWEN_80B],
   ['qwen3-next-80b-a3b', MODEL_QWEN_80B],
   ['qwen/qwen3-next-80b-a3b-instruct', MODEL_QWEN_80B],
+  [MODEL_QWEN_VISION.id, MODEL_QWEN_VISION],
+  ['qwen3.8-27b', MODEL_QWEN_VISION],
   [MODEL_GEMMA_27B.id, MODEL_GEMMA_27B],
   ['gemma-3-27b', MODEL_GEMMA_27B],
   ['google/gemma-3-27b', MODEL_GEMMA_27B],
@@ -193,7 +219,7 @@ export function getModelOrThrow(modelId: string): ModelDefinition {
  * List all unique model definitions registered in the pipeline.
  */
 export function getAllModels(): readonly ModelDefinition[] {
-  return [MODEL_GPT_OSS_120B, MODEL_GPT_OSS_20B, MODEL_QWEN_80B, MODEL_GEMMA_27B];
+  return [MODEL_GPT_OSS_120B, MODEL_GPT_OSS_20B, MODEL_QWEN_80B, MODEL_QWEN_VISION, MODEL_GEMMA_27B];
 }
 
 /**

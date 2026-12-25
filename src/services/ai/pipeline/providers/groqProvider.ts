@@ -360,8 +360,10 @@ export class GroqProvider implements AIInferenceProvider {
     }
   }
 
-  private buildMessages(request: AIRequest): Array<{ role: string; content: string }> {
-    const messages: Array<{ role: string; content: string }> = [];
+  private buildMessages(
+    request: AIRequest
+  ): Array<{ role: string; content: string | Array<Record<string, unknown>> }> {
+    const messages: Array<{ role: string; content: string | Array<Record<string, unknown>> }> = [];
 
     if (request.systemPrompt && request.systemPrompt.trim()) {
       messages.push({
@@ -374,9 +376,13 @@ export class GroqProvider implements AIInferenceProvider {
       for (const msg of request.messages) {
         // Guardrail: untrusted conversation history may never inject system role messages.
         if (msg.role !== 'user' && msg.role !== 'assistant') continue;
-        const content = (msg.content || '').trim();
-        if (!content) continue;
-        messages.push({ role: msg.role, content });
+        if (typeof msg.content === 'string') {
+          const content = msg.content.trim();
+          if (!content) continue;
+          messages.push({ role: msg.role, content });
+        } else if (Array.isArray(msg.content) && msg.content.length > 0) {
+          messages.push({ role: msg.role, content: msg.content as Array<Record<string, unknown>> });
+        }
       }
       return messages;
     }

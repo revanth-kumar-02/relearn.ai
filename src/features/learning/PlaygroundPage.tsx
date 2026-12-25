@@ -1,15 +1,24 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { LogOut, AlertTriangle } from 'lucide-react';
 import { CodePlaygroundModule, PlaygroundLanguage } from './CodePlaygroundModule';
 import Icon from '../../components/ui/Icon';
 
+interface PlaygroundNavState {
+  initialCode?: string;
+  initialLanguage?: PlaygroundLanguage;
+  nonce?: number;
+}
+
 export const PlaygroundPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const navState = (location.state as PlaygroundNavState | null) || null;
+  const initialLang: PlaygroundLanguage = navState?.initialLanguage || 'javascript';
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [workspaceMeta, setWorkspaceMeta] = useState<{ language: PlaygroundLanguage; projectName: string }>({
-    language: 'javascript',
+    language: initialLang,
     projectName: 'Engineering Sandbox',
   });
 
@@ -103,9 +112,11 @@ export const PlaygroundPage: React.FC = () => {
       {/* Full-Viewport IDE Workspace */}
       <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <CodePlaygroundModule
+          key={navState?.nonce ?? 'default'}
           topic="Interactive Sandbox"
           title="Engineering Editor"
-          initialLanguage="javascript"
+          initialLanguage={initialLang}
+          initialCode={navState?.initialCode}
           fullViewport
           onDirtyStateChange={setHasUnsavedChanges}
           onWorkspaceMetaChange={setWorkspaceMeta}

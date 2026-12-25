@@ -39,6 +39,7 @@ export const AI_MODEL_IDS = {
   GPT_OSS_20B_FREE: 'openai/gpt-oss-20b:free',
   QWEN_80B: 'Qwen3-Next-80B-A3B-Instruct',
   QWEN_80B_SHORT: 'Qwen3-Next-80B-A3B',
+  QWEN_VISION: 'qwen/qwen3.8-27b',
   GEMMA_27B: 'Gemma-3-27B',
 } as const;
 
@@ -109,10 +110,14 @@ export interface AIRequestOptions {
   readonly disableFallback?: boolean;
 }
 
+export type AIContentPart =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image_url'; readonly image_url: { readonly url: string } };
+
 export interface AIChatMessage {
   /** Strictly user or assistant — system prompts may only come from AIRequest.systemPrompt. */
   readonly role: 'user' | 'assistant';
-  readonly content: string;
+  readonly content: string | readonly AIContentPart[];
 }
 
 export interface AIRequest {
