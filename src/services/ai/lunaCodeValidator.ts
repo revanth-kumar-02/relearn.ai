@@ -14,7 +14,18 @@ export type ValidationIssueCode =
   | 'empty_code_block'
   | 'placeholder_only'
   | 'syntax_error'
-  | 'incomplete_program';
+  | 'incomplete_program'
+  | 'deprecated_api'
+  | 'unsafe_pattern';
+
+export interface LunaValidationOptions {
+  /**
+   * When true (learning/reasoning responses), validates substantial executable
+   * code blocks while exempting conceptual syntax skeletons and snippet-only
+   * examples (never flagging prose or math notation).
+   */
+  readonly learningMode?: boolean;
+}
 
 export interface LunaValidationIssue {
   readonly code: ValidationIssueCode;
@@ -621,20 +632,98 @@ export function validateBraceLanguageCode(
 }
 
 /**
+ * Detects intentional teaching syntax skeletons (e.g. a single header line
+ * followed only by explanatory comments like `for item in iterable:\n    # code`).
+ */
+export function isTeachingSkeleton(block: ExtractedCodeBlock): boolean {
+  if (!block.closed) return false;
+  const lines = block.code.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return false;
+
+  const isCommentLine = (line: string) =>
+    /^\s*(?:#|\/\/|\/\*|\*|--)/.test(line);
+  const codeLines = lines.filter((l) => !isCommentLine(l));
+  const commentLines = lines.filter((l) => isCommentLine(l));
+
+  // Single header line accompanied by explanatory comment(s), e.g.:
+  // `for item in iterable:\n    # code that uses item`
+  if (
+    codeLines.length === 1 &&
+    commentLines.length >= 1 &&
+    /:\s*$/.test(codeLines[0].trim()) &&
+    PYTHON_HEADER_RE.test(codeLines[0].trim())
+  ) {
+    return true;
+  }
+
+  // Brace-language skeleton: `if (condition) {\n    // ... }`
+  if (
+    codeLines.length <= 2 &&
+    commentLines.length >= 1 &&
+    /\{\s*\}?$/.test(codeLines[0].trim()) &&
+    codeLines.slice(1).every((l) => l.trim() === '}')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Detects known deprecated or unsafe code patterns that AST parsing alone misses.
+ */
+function checkCompatibilityAndSafety(
+  code: string,
+  language: string
+): LunaValidationIssue[] {
+  const issues: LunaValidationIssue[] = [];
+  if (language === 'python' || language === 'py') {
+    if (/\bast\.Num\b/.test(code)) {
+      issues.push({
+        code: 'deprecated_api',
+        language: 'python',
+        message:
+          'Uses deprecated ast.Num (removed in Python 3.14). Use ast.Constant and isinstance(node.value, (int, float)) instead.',
+      });
+    }
+    if (/\beval\s*\([^)]*__builtins__\s*['"]?\s*:\s*None/.test(code)) {
+      issues.push({
+        code: 'unsafe_pattern',
+        language: 'python',
+        message:
+          'Restricted eval() with {"__builtins__": None} is not a secure sandbox. Use simple conditional arithmetic or a safe parser instead.',
+      });
+    }
+  } else if (language === 'java') {
+    if (/getEngineByName\s*\(\s*["'](?:JavaScript|js|nashorn)["']/i.test(code)) {
+      issues.push({
+        code: 'deprecated_api',
+        language: 'java',
+        message:
+          'Uses Nashorn JavaScript ScriptEngine, which was removed in JDK 15+. Use standard Java logic instead.',
+      });
+    }
+  }
+  return issues;
+}
+
+/**
  * Validates all fenced code blocks in a Luna markdown response.
  * Normal conversational responses without code blocks pass with valid: true.
  */
 export function validateLunaResponse(
   userMessage: string,
-  responseText: string
+  responseText: string,
+  options?: LunaValidationOptions
 ): LunaValidationResult {
   const blocks = extractCodeBlocks(responseText);
   if (blocks.length === 0) {
     return { valid: true, blockCount: 0, issues: [] };
   }
 
+  const learningMode = options?.learningMode ?? false;
   const issues: LunaValidationIssue[] = [];
-  const allowDefOnly = isDefinitionOnlyRequest(userMessage);
+  const allowDefOnly = learningMode || isDefinitionOnlyRequest(userMessage);
 
   for (const block of blocks) {
     if (!block.closed) {
@@ -655,8 +744,14 @@ export function validateLunaResponse(
       continue;
     }
 
+    // In learning/reasoning mode, exempt intentional teaching syntax skeletons.
+    if (learningMode && isTeachingSkeleton(block)) {
+      continue;
+    }
+
     if (block.language === 'python' || block.language === 'py') {
       issues.push(...validatePythonCode(block.code, allowDefOnly));
+      issues.push(...checkCompatibilityAndSafety(block.code, block.language));
     } else if (block.language === 'json') {
       try {
         JSON.parse(block.code);
@@ -669,6 +764,7 @@ export function validateLunaResponse(
       }
     } else if (BRACE_LANGUAGES.has(block.language)) {
       issues.push(...validateBraceLanguageCode(block.code, block.language));
+      issues.push(...checkCompatibilityAndSafety(block.code, block.language));
     }
   }
 

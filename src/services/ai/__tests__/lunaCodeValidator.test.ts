@@ -148,5 +148,57 @@ assert(
 const multi = extractCodeBlocks('```python\nx = 1\n```\ntext\n```java\nclass A {}\n```');
 assert(multi.length === 2 && multi[0].language === 'python' && multi[1].language === 'java', 'Extracts multiple fenced code blocks');
 
+// 16. Teaching skeleton exempted in learningMode, broken executable code still caught
+const skeletonResp = '```python\nfor item in iterable:\n    # code that uses item\n```';
+const skeletonCheck = validateLunaResponse('Explain how a Python for loop works', skeletonResp, {
+  learningMode: true,
+});
+assert(skeletonCheck.valid, 'Exempts Python teaching syntax skeleton in learningMode');
+
+const brokenLearningResp = '```python\nfor i in range(5)\n    print(i)\n```';
+const brokenLearningCheck = validateLunaResponse(
+  'Explain how a Python for loop works',
+  brokenLearningResp,
+  { learningMode: true }
+);
+assert(
+  !brokenLearningCheck.valid && brokenLearningCheck.issues.some((i) => i.code === 'syntax_error'),
+  'Catches genuinely broken executable Python inside learning responses'
+);
+
+// 17. Deprecated Python ast.Num detected; ast.Constant passes
+const astNumResp = '```python\nimport ast\ndef f(node):\n    return isinstance(node, ast.Num)\nprint(f(None))\n```';
+const astNumCheck = validateLunaResponse('Give me a Python calculator', astNumResp);
+assert(
+  !astNumCheck.valid && astNumCheck.issues.some((i) => i.code === 'deprecated_api'),
+  'Detects deprecated Python ast.Num'
+);
+
+const astConstResp = '```python\nimport ast\ndef f(node):\n    return isinstance(node, ast.Constant) and isinstance(node.value, (int, float))\nprint(f(None))\n```';
+assert(
+  validateLunaResponse('Give me a Python calculator', astConstResp).valid,
+  'Allows modern Python ast.Constant'
+);
+
+// 18. Unsafe restricted eval() detected; prose mentioning eval() passes
+const unsafeEvalResp = '```python\nexpr = input("> ")\nprint(eval(expr, {"__builtins__": None}, {}))\n```';
+const unsafeEvalCheck = validateLunaResponse('Give me a Python calculator', unsafeEvalResp);
+assert(
+  !unsafeEvalCheck.valid && unsafeEvalCheck.issues.some((i) => i.code === 'unsafe_pattern'),
+  'Detects unsafe restricted eval() pattern'
+);
+assert(
+  validateLunaResponse('Explain eval()', 'Avoid using `eval()` on untrusted input because it executes arbitrary code.').valid,
+  'Does not flag prose mentioning eval()'
+);
+
+// 19. Removed Java Nashorn ScriptEngine detected; standard Java passes
+const nashornResp = '```java\nimport javax.script.*;\nclass Calc {\n  public static void main(String[] a) {\n    ScriptEngine e = new ScriptEngineManager().getEngineByName("JavaScript");\n  }\n}\n```';
+const nashornCheck = validateLunaResponse('Make it simpler', nashornResp);
+assert(
+  !nashornCheck.valid && nashornCheck.issues.some((i) => i.code === 'deprecated_api'),
+  'Detects removed Java Nashorn ScriptEngine'
+);
+
 console.log(`\n=== Test Summary: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) process.exit(1);

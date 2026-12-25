@@ -7,7 +7,11 @@ import {
   type AIContentPart,
 } from "./pipeline";
 import { sanitizeInput } from "../../utils/sanitize";
-import { buildLunaSystemPrompt, LUNA_TEMPERATURE } from "./lunaPolicy";
+import { buildLunaSystemPrompt } from "./lunaPolicy";
+import {
+  classifyLunaIntent,
+  type HistorySummaryInput,
+} from "./lunaIntentRouter";
 import {
   validateLunaResponse,
   buildValidationRetryPrompt,
@@ -92,6 +96,23 @@ function getIncompleteNotice(finishReason?: string): string | null {
   return null;
 }
 
+function toHistorySummary(messages: readonly AIChatMessage[]): HistorySummaryInput[] {
+  const summary: HistorySummaryInput[] = [];
+  for (const msg of messages) {
+    const text =
+      typeof msg.content === 'string'
+        ? msg.content
+        : msg.content
+            .filter((part): part is { readonly type: 'text'; readonly text: string } => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n');
+    if (text.trim()) {
+      summary.push({ role: msg.role, content: text });
+    }
+  }
+  return summary;
+}
+
 /**
  * Non-streaming chatbot (Luna)
  */
@@ -102,9 +123,14 @@ export const sendChatMessage = async (
   userContext?: string
 ): Promise<string> => {
   const sanitizedUserContext = userContext ? sanitizeInput(userContext) : undefined;
-  const systemPrompt = buildLunaSystemPrompt(language, sanitizedUserContext);
   const sanitizedMessage = sanitizeInput(message);
   const messages = toStructuredMessages(history, message);
+  const priorHistory = toHistorySummary(messages.slice(0, -1));
+  const classification = classifyLunaIntent(sanitizedMessage, priorHistory);
+  const systemPrompt = buildLunaSystemPrompt(language, sanitizedUserContext, {
+    classification,
+  });
+  const temperature = classification.recommendedTemperature;
 
   try {
     const response = await generateAI({
@@ -113,16 +139,21 @@ export const sendChatMessage = async (
       systemPrompt,
       messages,
       options: {
-        temperature: LUNA_TEMPERATURE,
+        temperature,
       },
     });
 
     if (response.text) {
       let finalText = response.text;
-      const shouldValidate = !response.finishReason || response.finishReason === 'stop';
+      const shouldValidate =
+        classification.shouldValidateCode &&
+        (!response.finishReason || response.finishReason === 'stop');
 
+      const learningValidationMode = !classification.behaviours.includes('coding');
       if (shouldValidate) {
-        const validation = validateLunaResponse(sanitizedMessage, finalText);
+        const validation = validateLunaResponse(sanitizedMessage, finalText, {
+          learningMode: learningValidationMode,
+        });
         if (!validation.valid && MAX_VALIDATION_RETRIES > 0) {
           console.info(
             `[ChatBot] Code validation failed (${validation.issues.map((i) => i.code).join(', ')}); retrying once.`
@@ -141,7 +172,7 @@ export const sendChatMessage = async (
             systemPrompt,
             messages: retryMessages,
             options: {
-              temperature: LUNA_TEMPERATURE,
+              temperature,
             },
           });
           if (retryResponse.text) {
@@ -177,14 +208,20 @@ export const sendChatMessageStreaming = async (
   attachments?: readonly LunaAttachment[]
 ): Promise<string> => {
   const sanitizedUserContext = userContext ? sanitizeInput(userContext) : undefined;
-  const systemPrompt = overrideSystemPrompt?.trim() || buildLunaSystemPrompt(language, sanitizedUserContext);
   const sanitizedMessage = sanitizeInput(message);
   const hasImages = Boolean(attachments?.some((a) => a.kind === 'image'));
+  const hasTextFiles = Boolean(attachments?.some((a) => a.kind === 'text'));
   const overrideModel = hasImages ? AI_MODEL_IDS.QWEN_VISION : undefined;
   const promptText =
     sanitizedMessage.trim() ||
     (hasImages ? 'Please analyze the attached image(s).' : 'Please review the attached file(s).');
   const messages = toStructuredMessages(history, message, attachments);
+  const priorHistory = toHistorySummary(messages.slice(0, -1));
+  const classification = classifyLunaIntent(promptText, priorHistory, hasTextFiles);
+  const systemPrompt =
+    overrideSystemPrompt?.trim() ||
+    buildLunaSystemPrompt(language, sanitizedUserContext, { classification });
+  const temperature = classification.recommendedTemperature;
 
   let accumulated = '';
   let retryAccumulated = '';
@@ -199,7 +236,7 @@ export const sendChatMessageStreaming = async (
       systemPrompt,
       messages,
       options: {
-        temperature: LUNA_TEMPERATURE,
+        temperature,
         signal,
         overrideModel,
       },
@@ -226,8 +263,11 @@ export const sendChatMessageStreaming = async (
 
     if (accumulated) {
       const completedCleanly = !finalFinishReason || finalFinishReason === 'stop';
-      if (completedCleanly && !noticeAppended) {
-        const validation = validateLunaResponse(sanitizedMessage, accumulated);
+      const learningValidationMode = !classification.behaviours.includes('coding');
+      if (classification.shouldValidateCode && completedCleanly && !noticeAppended) {
+        const validation = validateLunaResponse(sanitizedMessage, accumulated, {
+          learningMode: learningValidationMode,
+        });
         if (!validation.valid && MAX_VALIDATION_RETRIES > 0) {
           console.info(
             `[ChatBotStream] Code validation failed (${validation.issues.map((i) => i.code).join(', ')}); retrying once.`
@@ -252,7 +292,7 @@ export const sendChatMessageStreaming = async (
               systemPrompt,
               messages: retryMessages,
               options: {
-                temperature: LUNA_TEMPERATURE,
+                temperature,
                 signal,
                 overrideModel,
               },
@@ -289,7 +329,9 @@ export const sendChatMessageStreaming = async (
                 }
               }
               if (!retryNoticeAppended) {
-                const retryCheck = validateLunaResponse(sanitizedMessage, retryAccumulated);
+                const retryCheck = validateLunaResponse(sanitizedMessage, retryAccumulated, {
+                  learningMode: learningValidationMode,
+                });
                 if (!retryCheck.valid) {
                   retryAccumulated += VALIDATION_FAILURE_NOTICE;
                   onChunk(retryAccumulated);
