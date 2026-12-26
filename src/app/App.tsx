@@ -76,7 +76,6 @@ const PageLoader = () => (
 
 import { AnimatePresence, motion } from 'motion/react';
 import { triggerHaptic } from '../utils/haptics';
-import LunaMark from '../components/common/LunaMark';
 
 const AppContent: React.FC = () => {
   const location = useLocation();
@@ -587,14 +586,16 @@ const AppContent: React.FC = () => {
         {['/dashboard', '/diary', '/learning-workspace', '/plan-details'].includes(location.pathname) && (
           <Suspense fallback={null}>
             <motion.button
-              whileHover={{ scale: 1.1, rotate: 5 }}
-              whileTap={{ scale: 0.9 }}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.97 }}
+              transition={{ duration: 0.12 }}
+              type="button"
               id="tutorial-chatbot"
               onClick={() => { triggerHaptic('light'); setIsChatOpen(true); }}
-              className={`fixed right-6 h-14 w-14 bg-zinc-900 dark:bg-zinc-900 border border-white/15 text-white rounded-full shadow-2xl shadow-black/30 flex items-center justify-center z-50 transition-all hover:border-primary/50 ${showMobileNav ? 'bottom-[6.5rem]' : 'bottom-6'} md:bottom-8`}
+              className={`fixed right-5 md:right-6 h-11 px-5 bg-zinc-900 dark:bg-zinc-900 border border-white/15 text-white rounded-full shadow-xl shadow-black/25 flex items-center justify-center whitespace-nowrap text-sm font-medium tracking-[-0.01em] z-50 transition-colors duration-150 hover:bg-zinc-800 hover:border-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent ${showMobileNav ? 'bottom-[6.5rem]' : 'bottom-6'} md:bottom-8`}
               aria-label="Open Luna, your learning companion"
             >
-              <LunaMark size="sm" animate={false} className="text-white" />
+              Ask with Luna
             </motion.button>
             <ChatBot isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} />
           </Suspense>
