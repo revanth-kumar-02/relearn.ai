@@ -1,5 +1,10 @@
 User-agent: *
 Allow: /
+Allow: /learn/
+Allow: /roadmaps/
+Allow: /projects/
+Allow: /resources/
+# Keep /login and /signup crawlable so search engines can read their meta noindex directive.
 Disallow: /dashboard
 Disallow: /progress
 Disallow: /plan-details
@@ -19,10 +24,12 @@ Disallow: /archived
 Disallow: /rooms
 Disallow: /collaboration
 Disallow: /gratitude
+Disallow: /playground
+Disallow: /shared/
+Disallow: /u/
+Disallow: /verify/
 Disallow: /admin
 Disallow: /reset-password
-Disallow: /login
-Disallow: /signup
 Disallow: /api/
 
 Sitemap: https://relearn-ai.netlify.app/sitemap.xml

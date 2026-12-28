@@ -4,101 +4,121 @@ import { DEFAULT_SEO_CONFIG } from '../config/seo';
 export interface UseSEOProps {
   title?: string;
   description?: string;
-  keywords?: string;
   canonical?: string;
   noindex?: boolean;
   nofollow?: boolean;
   ogType?: 'website' | 'article' | 'profile';
   ogImage?: string;
   ogImageAlt?: string;
+  ogImageWidth?: number;
+  ogImageHeight?: number;
+  ogLocale?: string;
   jsonLd?: Record<string, any> | Record<string, any>[];
   exactTitle?: boolean;
 }
 
-function setMetaTag(attributeName: string, attributeValue: string, content: string): HTMLMetaElement {
-  let element = document.querySelector(`meta[${attributeName}="${attributeValue}"]`) as HTMLMetaElement;
+interface TagSnapshot {
+  el: HTMLMetaElement | HTMLLinkElement;
+  attr: 'content' | 'href';
+  previous: string | null;
+  created: boolean;
+}
+
+function updateMetaTag(
+  attributeName: string,
+  attributeValue: string,
+  content: string,
+  snapshots: TagSnapshot[]
+): void {
+  let element = document.querySelector(
+    `meta[${attributeName}="${attributeValue}"]`
+  ) as HTMLMetaElement | null;
+  const created = !element;
+  const previous = element ? element.getAttribute('content') : null;
   if (!element) {
     element = document.createElement('meta');
     element.setAttribute(attributeName, attributeValue);
     document.head.appendChild(element);
   }
   element.setAttribute('content', content);
-  return element;
+  snapshots.push({ el: element, attr: 'content', previous, created });
 }
 
-function setLinkTag(rel: string, href: string): HTMLLinkElement {
-  let element = document.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement;
+function updateLinkTag(rel: string, href: string, snapshots: TagSnapshot[]): void {
+  let element = document.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null;
+  const created = !element;
+  const previous = element ? element.getAttribute('href') : null;
   if (!element) {
     element = document.createElement('link');
     element.setAttribute('rel', rel);
     document.head.appendChild(element);
   }
   element.setAttribute('href', href);
-  return element;
+  snapshots.push({ el: element, attr: 'href', previous, created });
 }
 
 export function useSEO({
   title,
   description,
-  keywords,
   canonical,
   noindex = false,
   nofollow = false,
   ogType = 'website',
   ogImage,
   ogImageAlt,
+  ogImageWidth,
+  ogImageHeight,
+  ogLocale,
   jsonLd,
-  exactTitle = false
+  exactTitle = false,
 }: UseSEOProps = {}) {
   useEffect(() => {
-    // 1. Compute Document Title
+    const snapshots: TagSnapshot[] = [];
+    const previousTitle = document.title;
+
     const formattedTitle = title
       ? exactTitle
         ? title
         : DEFAULT_SEO_CONFIG.titleTemplate.replace('%s', title)
       : DEFAULT_SEO_CONFIG.defaultTitle;
-
-    const previousTitle = document.title;
     document.title = formattedTitle;
 
-    // 2. Meta Description & Keywords
     const metaDescription = description || DEFAULT_SEO_CONFIG.defaultDescription;
-    const metaKeywords = keywords || DEFAULT_SEO_CONFIG.defaultKeywords;
-    setMetaTag('name', 'description', metaDescription);
-    setMetaTag('name', 'keywords', metaKeywords);
+    updateMetaTag('name', 'description', metaDescription, snapshots);
 
-    // 3. Robots Directives
     const robotsDirective = noindex
       ? nofollow
         ? 'noindex, nofollow'
         : 'noindex, follow'
       : 'index, follow';
-    setMetaTag('name', 'robots', robotsDirective);
+    updateMetaTag('name', 'robots', robotsDirective, snapshots);
 
-    // 4. Canonical URL
-    const canonicalUrl = canonical || DEFAULT_SEO_CONFIG.siteUrl;
-    setLinkTag('canonical', canonicalUrl);
+    const canonicalUrl = canonical || `${DEFAULT_SEO_CONFIG.siteUrl}/`;
+    updateLinkTag('canonical', canonicalUrl, snapshots);
 
-    // 5. Open Graph Meta Tags
     const imageToUse = ogImage || DEFAULT_SEO_CONFIG.defaultImage;
     const imageAltToUse = ogImageAlt || DEFAULT_SEO_CONFIG.defaultImageAlt;
+    const widthToUse = String(ogImageWidth ?? DEFAULT_SEO_CONFIG.defaultImageWidth);
+    const heightToUse = String(ogImageHeight ?? DEFAULT_SEO_CONFIG.defaultImageHeight);
+    const localeToUse = ogLocale || DEFAULT_SEO_CONFIG.ogLocale;
 
-    setMetaTag('property', 'og:title', formattedTitle);
-    setMetaTag('property', 'og:description', metaDescription);
-    setMetaTag('property', 'og:type', ogType);
-    setMetaTag('property', 'og:url', canonicalUrl);
-    setMetaTag('property', 'og:site_name', DEFAULT_SEO_CONFIG.brandName);
-    setMetaTag('property', 'og:image', imageToUse);
-    setMetaTag('property', 'og:image:alt', imageAltToUse);
+    updateMetaTag('property', 'og:title', formattedTitle, snapshots);
+    updateMetaTag('property', 'og:description', metaDescription, snapshots);
+    updateMetaTag('property', 'og:type', ogType, snapshots);
+    updateMetaTag('property', 'og:locale', localeToUse, snapshots);
+    updateMetaTag('property', 'og:url', canonicalUrl, snapshots);
+    updateMetaTag('property', 'og:site_name', DEFAULT_SEO_CONFIG.brandName, snapshots);
+    updateMetaTag('property', 'og:image', imageToUse, snapshots);
+    updateMetaTag('property', 'og:image:width', widthToUse, snapshots);
+    updateMetaTag('property', 'og:image:height', heightToUse, snapshots);
+    updateMetaTag('property', 'og:image:alt', imageAltToUse, snapshots);
 
-    // 6. Twitter / X Card Meta Tags
-    setMetaTag('name', 'twitter:card', 'summary_large_image');
-    setMetaTag('name', 'twitter:title', formattedTitle);
-    setMetaTag('name', 'twitter:description', metaDescription);
-    setMetaTag('name', 'twitter:image', imageToUse);
-    setMetaTag('name', 'twitter:image:alt', imageAltToUse);
+    updateMetaTag('name', 'twitter:card', 'summary_large_image', snapshots);
+    updateMetaTag('name', 'twitter:title', formattedTitle, snapshots);
+    updateMetaTag('name', 'twitter:description', metaDescription, snapshots);
+    updateMetaTag('name', 'twitter:image', imageToUse, snapshots);
+    updateMetaTag('name', 'twitter:image:alt', imageAltToUse, snapshots);
 
-    // 7. Structured Data (JSON-LD)
     let jsonLdScript: HTMLScriptElement | null = null;
     if (jsonLd) {
       jsonLdScript = document.createElement('script');
@@ -108,9 +128,16 @@ export function useSEO({
       document.head.appendChild(jsonLdScript);
     }
 
-    // Cleanup on unmount / navigation
+    // Restore previous metadata cleanly on unmount / navigation so stale tags never linger.
     return () => {
       document.title = previousTitle;
+      for (const snap of snapshots) {
+        if (snap.created) {
+          snap.el.parentNode?.removeChild(snap.el);
+        } else if (snap.previous !== null) {
+          snap.el.setAttribute(snap.attr, snap.previous);
+        }
+      }
       if (jsonLdScript && jsonLdScript.parentNode) {
         jsonLdScript.parentNode.removeChild(jsonLdScript);
       }
@@ -118,14 +145,16 @@ export function useSEO({
   }, [
     title,
     description,
-    keywords,
     canonical,
     noindex,
     nofollow,
     ogType,
     ogImage,
     ogImageAlt,
+    ogImageWidth,
+    ogImageHeight,
+    ogLocale,
     jsonLd,
-    exactTitle
+    exactTitle,
   ]);
 }

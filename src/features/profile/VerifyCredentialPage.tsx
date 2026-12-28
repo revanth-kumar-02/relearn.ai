@@ -3,9 +3,17 @@ import { useParams, Link } from 'react-router-dom';
 import { ShieldCheck, ShieldAlert, XCircle, HelpCircle, ExternalLink } from 'lucide-react';
 import { verifyCredential, CredentialVerificationResult } from '../../services/api/identityService';
 import Icon from '../../components/ui/Icon';
+import { useSEO } from '../../hooks/useSEO';
 
 export const VerifyCredentialPage: React.FC = () => {
   const { credentialId } = useParams<{ credentialId: string }>();
+
+  useSEO({
+    title: 'Verify Credential',
+    description: 'Verify a Relearn.ai learning credential.',
+    noindex: true,
+    nofollow: true,
+  });
   const [result, setResult] = useState<CredentialVerificationResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

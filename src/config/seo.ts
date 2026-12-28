@@ -3,10 +3,12 @@ export interface SEOConfig {
   defaultTitle: string;
   titleTemplate: string;
   defaultDescription: string;
-  defaultKeywords: string;
   brandName: string;
   defaultImage: string;
+  defaultImageWidth: number;
+  defaultImageHeight: number;
   defaultImageAlt: string;
+  ogLocale: string;
   twitterHandle?: string;
   themeColor: string;
 }
@@ -17,12 +19,13 @@ export const DEFAULT_SEO_CONFIG: SEOConfig = {
   titleTemplate: '%s | Relearn.ai',
   defaultDescription:
     'Relearn.ai is an AI-powered personalized learning platform that helps students create personalized learning plans, study interactively, practice with quizzes and flashcards, and track their learning progress.',
-  defaultKeywords:
-    'Relearn.ai, AI learning, personalized education, AI study plans, interactive learning, active recall, flashcards, learning tracker, skill roadmap, AI mentor for students',
   brandName: 'Relearn.ai',
-  defaultImage: 'https://relearn-ai.netlify.app/logo.png',
-  defaultImageAlt: 'Relearn.ai — AI-Powered Personalized Learning Platform Logo',
-  themeColor: '#13a4ec'
+  defaultImage: 'https://relearn-ai.netlify.app/og-image.png',
+  defaultImageWidth: 1200,
+  defaultImageHeight: 630,
+  defaultImageAlt: 'Relearn.ai — Learn by building. Structured paths that stick.',
+  ogLocale: 'en_US',
+  themeColor: '#13a4ec',
 };
 
 export const STRUCTURED_DATA_WEBSITE = {
@@ -32,12 +35,11 @@ export const STRUCTURED_DATA_WEBSITE = {
   name: 'Relearn.ai',
   alternateName: ['Relearn AI', 'Relearn'],
   url: 'https://relearn-ai.netlify.app/',
-  description:
-    'Relearn.ai is an AI-powered personalized learning platform that helps students create personalized learning plans, study interactively, practice with quizzes and flashcards, and track their learning progress.',
+  description: DEFAULT_SEO_CONFIG.defaultDescription,
   inLanguage: 'en-US',
   publisher: {
-    '@id': 'https://relearn-ai.netlify.app/#organization'
-  }
+    '@id': 'https://relearn-ai.netlify.app/#organization',
+  },
 };
 
 export const STRUCTURED_DATA_ORGANIZATION = {
@@ -50,11 +52,12 @@ export const STRUCTURED_DATA_ORGANIZATION = {
   logo: {
     '@type': 'ImageObject',
     url: 'https://relearn-ai.netlify.app/logo.png',
-    caption: 'Relearn.ai Logo'
+    width: 512,
+    height: 512,
+    caption: 'Relearn.ai Logo',
   },
-  image: 'https://relearn-ai.netlify.app/logo.png',
-  description:
-    'Relearn.ai is an AI-powered personalized learning platform that helps students create personalized learning plans, study interactively, practice with quizzes and flashcards, and track their learning progress.',
+  image: 'https://relearn-ai.netlify.app/og-image.png',
+  description: DEFAULT_SEO_CONFIG.defaultDescription,
   disambiguatingDescription:
     'Relearn.ai is an AI-driven personalized education and study platform for students providing custom learning paths, active recall flashcards, and interactive workspaces. It is not affiliated with zero-waste recycling, ITU initiatives, or healthcare data ventures.',
   knowsAbout: [
@@ -64,18 +67,6 @@ export const STRUCTURED_DATA_ORGANIZATION = {
     'Flashcards',
     'Interactive Learning Workspaces',
     'Educational Technology',
-    'Progress Tracking'
+    'Progress Tracking',
   ],
-  contactPoint: [
-    {
-      '@type': 'ContactPoint',
-      email: 'imposterz.rev02@gmail.com',
-      contactType: 'customer support'
-    },
-    {
-      '@type': 'ContactPoint',
-      email: 'imposterz.rith08@gmail.com',
-      contactType: 'technical support'
-    }
-  ]
 };

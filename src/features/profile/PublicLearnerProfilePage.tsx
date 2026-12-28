@@ -20,6 +20,7 @@ import { friendService } from '../../services/api/friendService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import Icon from '../../components/ui/Icon';
+import { useSEO } from '../../hooks/useSEO';
 
 type FriendRelationState =
   | { status: 'none' }
@@ -33,6 +34,13 @@ export const PublicLearnerProfilePage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
+
+  useSEO({
+    title: 'Learner Profile',
+    description: 'View a shared learner profile on Relearn.ai.',
+    noindex: true,
+    nofollow: true,
+  });
 
   const [profile, setProfile] = useState<PublicLearnerProfile | null>(null);
   const [loading, setLoading] = useState(true);

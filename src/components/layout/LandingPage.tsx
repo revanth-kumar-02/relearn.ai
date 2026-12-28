@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import SEO from '../common/SEO';
 import ThemeToggle from '../common/ThemeToggle';
-import { STRUCTURED_DATA_WEBSITE, STRUCTURED_DATA_ORGANIZATION } from '../../config/seo';
 import '../../styles/magicpath-landing.css';
 
 // SVG Icon paths extracted directly from approved MagicPath component
@@ -327,8 +326,10 @@ const LandingPage: React.FC = () => {
         description="Relearn.ai is an AI-powered personalized learning platform that helps students create personalized learning plans, study interactively, practice with quizzes and flashcards, and track their learning progress."
         canonical="https://relearn-ai.netlify.app/"
         ogType="website"
-        ogImage="https://relearn-ai.netlify.app/logo.png"
-        jsonLd={[STRUCTURED_DATA_WEBSITE, STRUCTURED_DATA_ORGANIZATION]}
+        ogImage="https://relearn-ai.netlify.app/og-image.png"
+        ogImageWidth={1200}
+        ogImageHeight={630}
+        ogLocale="en_US"
       />
 
       {/* Header */}
@@ -780,6 +781,13 @@ const LandingPage: React.FC = () => {
             </span>
           </div>
           <div className="rl-footer-links">
+            <div>
+              <span>LEARN</span>
+              <a href="/learn/">Guides Hub</a>
+              <a href="/roadmaps/">Roadmaps</a>
+              <a href="/projects/">Projects</a>
+              <a href="/resources/">Cheat Sheets</a>
+            </div>
             <div>
               <span>EXPLORE</span>
               <a

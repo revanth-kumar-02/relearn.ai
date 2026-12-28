@@ -22,20 +22,75 @@
   to = "https://formspree.io/:splat"
   status = 200
 
-# Fix: Ensure assets return 404 instead of index.html if missing
-# This avoids the "MIME type text/html" error and circular redirect loop
+# Ensure missing hashed assets return genuine 404 instead of HTML
 [[redirects]]
   from = "/assets/*"
-  to = "/404"
+  to = "/404.html"
   status = 404
 
-# Redirect all navigation routes to index.html for SPA (HashRouter compatible)
+# Explicit SPA fallbacks ONLY for direct hits to known auth/app routes (HashRouter compatible).
+# Unknown paths intentionally fall through to dist/404.html with genuine HTTP 404 status.
 [[redirects]]
-  from = "/*"
+  from = "/login"
   to = "/index.html"
   status = 200
 
-# Cache Control and Security headers
+[[redirects]]
+  from = "/signup"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/reset-password"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/dashboard"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/progress"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/plan-details"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/learning-workspace"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/playground"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/admin"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/shared/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/u/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/verify/*"
+  to = "/index.html"
+  status = 200
+
+# Global security headers
 [[headers]]
   for = "/*"
   [headers.values]
@@ -46,7 +101,73 @@
     Strict-Transport-Security = "max-age=31536000; includeSubDomains; preload"
     Cross-Origin-Opener-Policy = "same-origin-allow-popups"
 
-# Prevent index.html from being cached by the browser/CDN
+# Non-indexable auth, app, and private/unlisted share routes
+[[headers]]
+  for = "/login"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/signup"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/reset-password"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/dashboard"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/progress"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/plan-details"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/learning-workspace"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/playground"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/admin"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/shared/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/u/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/verify/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/404.html"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+# Revalidate HTML, sitemap, and robots cleanly
 [[headers]]
   for = "/index.html"
   [headers.values]
@@ -56,3 +177,13 @@
   for = "/"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/sitemap.xml"
+  [headers.values]
+    Cache-Control = "public, max-age=3600, must-revalidate"
+
+[[headers]]
+  for = "/robots.txt"
+  [headers.values]
+    Cache-Control = "public, max-age=3600, must-revalidate"

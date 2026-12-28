@@ -8,10 +8,12 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && tsx scripts/generate-seo.mjs",
+    "build:seo": "tsx scripts/generate-seo.mjs",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test:e2e": "playwright test",
+    "test:seo": "playwright test -c playwright.seo.config.ts",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:report": "playwright show-report"
   },
